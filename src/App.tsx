@@ -13,6 +13,7 @@ import type { Camera } from './renderer/drawWorld';
 
 const MAX_ENERGY_HISTORY = 100;
 const INITIAL_PRESET_ID = 'moving-wedge';
+const DEFAULT_CAMERA: Camera = { x: 0, y: 0.25, pixelsPerMeter: 130 };
 
 export default function App() {
   const [currentPresetId, setCurrentPresetId] = useState(INITIAL_PRESET_ID);
@@ -91,7 +92,7 @@ export default function App() {
   const handleSelectPreset = (id: string) => {
     setCurrentPresetId(id);
     worldRef.current = createPresetWorld(id);
-    cameraRef.current = { x: 0, y: id === 'three-body' ? 0 : 0.25, pixelsPerMeter: 130 };
+    cameraRef.current = { ...(PRESETS.find((p) => p.id === id)?.camera ?? DEFAULT_CAMERA) };
     setSelection(null);
     setEnergyHistory([]);
     syncAnalysis(false);
@@ -220,6 +221,8 @@ export default function App() {
     reader.readAsText(file);
   };
 
+  const currentPreset = PRESETS.find((p) => p.id === currentPresetId);
+
   const selectedEntryKind =
     selection?.kind === 'particle' || selection?.kind === 'body' ? selection.kind : null;
   const selectedEntryId =
@@ -264,6 +267,13 @@ export default function App() {
         </div>
 
         <aside className="flex h-72 w-full flex-col border-t border-white/10 bg-[#0c0f16] md:h-auto md:w-88 md:border-t-0 md:border-l">
+          {currentPreset && (
+            <div className="hidden shrink-0 border-b border-white/10 px-4 py-3 md:block">
+              <h2 className="text-xs font-semibold text-slate-100">{currentPreset.name}</h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">{currentPreset.description}</p>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 border-b border-white/10 text-xs font-medium">
             <button
               type="button"

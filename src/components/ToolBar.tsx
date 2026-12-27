@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import type { PresetMeta } from '../engine/presets';
+import { PRESET_CATEGORIES, type PresetMeta } from '../engine/presets';
 
 export type RenderFlagKey = 'showGrid' | 'showTrails' | 'showVectors' | 'showLabels';
 
@@ -66,10 +66,16 @@ export function ToolBar({
             onChange={(e) => onSelectPreset(e.target.value)}
             className="min-w-0 rounded-md border border-white/15 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-sky-400"
           >
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
+            {PRESET_CATEGORIES.map((category) => (
+              <optgroup key={category} label={category}>
+                {presets
+                  .filter((p) => p.category === category)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+              </optgroup>
             ))}
           </select>
         </label>

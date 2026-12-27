@@ -428,13 +428,25 @@ function detectPolygonVsPolygon(
 function solveManifolds(manifolds: Manifold[]): void {
   if (manifolds.length === 0) return;
 
+  // 反発後の目標速度は衝突前の速度から一度だけ決める。
+  // 反復のたびに計算し直すと、跳ね返りが次の反復で打ち消されてしまう。
+  const bounceVelocities = manifolds.map(({ a, b, normalX: nx, normalY: ny, restitution, contacts }) =>
+    contacts.map((c) => {
+      const rvx = b.vx - b.omega * (c.y - b.y) - (a.vx - a.omega * (c.y - a.y));
+      const rvy = b.vy + b.omega * (c.x - b.x) - (a.vy + a.omega * (c.x - a.x));
+      const vn = rvx * nx + rvy * ny;
+      return vn < -RESTING_VELOCITY_THRESHOLD ? -restitution * vn : 0;
+    })
+  );
+
   for (let iter = 0; iter < IMPULSE_ITERATIONS; iter++) {
-    for (const m of manifolds) {
-      const { a, b, normalX: nx, normalY: ny, restitution, friction, contacts } = m;
+    for (let mi = 0; mi < manifolds.length; mi++) {
+      const { a, b, normalX: nx, normalY: ny, friction, contacts } = manifolds[mi];
       const tx = -ny;
       const ty = nx;
 
-      for (const c of contacts) {
+      for (let ci = 0; ci < contacts.length; ci++) {
+        const c = contacts[ci];
         const rax = c.x - a.x;
         const ray = c.y - a.y;
         const rbx = c.x - b.x;
@@ -459,8 +471,7 @@ function solveManifolds(manifolds: Manifold[]): void {
           rbn * rbn * b.invInertia;
         if (kNormal <= 0) continue;
 
-        const e = Math.abs(vn) < RESTING_VELOCITY_THRESHOLD ? 0 : restitution;
-        const djn = (-(1 + e) * vn) / kNormal;
+        const djn = (bounceVelocities[mi][ci] - vn) / kNormal;
         const prevJn = c.normalImpulse;
         c.normalImpulse = Math.max(0, prevJn + djn);
         const appliedJn = c.normalImpulse - prevJn;

@@ -1,11 +1,8 @@
 import { generateCurvePoints } from './curveUtils';
+import { GALLERY_PRESETS, type PresetCategory, type PresetMeta } from './presetGallery';
 import type { CurveSpec, Particle, Rod, WorldState } from './types';
 
-export interface PresetMeta {
-  id: string;
-  name: string;
-  description: string;
-}
+export type { PresetCategory, PresetMeta };
 
 function createNewtonsCradle(): { particles: Particle[]; rods: Rod[] } {
   const particles: Particle[] = [];
@@ -63,88 +60,117 @@ function createNewtonsCradle(): { particles: Particle[]; rods: Rod[] } {
   return { particles, rods };
 }
 
-export const PRESETS: PresetMeta[] = [
+const BASIC_PRESETS: PresetMeta[] = [
   {
     id: 'moving-wedge',
+    category: '剛体・積み木',
     name: '動く三角台と滑る玉',
     description: '摩擦のない床に置いた直角三角台の上を玉が滑ると、反作用で三角台が後ろへ動きます。',
   },
   {
     id: 'cycloid-isochrone',
+    category: '曲線・放物運動',
     name: 'サイクロイドの等時性 (同時到着)',
     description: 'サイクロイドレール上の異なる高さから同時に3つの玉を離すと、すべて同じ時刻に最下点へ到達します。',
   },
   {
     id: 'famous-curves-rail',
+    category: '曲線・放物運動',
     name: '有名曲線レール拘束 (ビーズ運動)',
     description: 'サイン波・円弧レールに拘束されたビーズが、両側から外れることなく曲線に沿って滑走します。',
   },
   {
     id: 'four-bar-linkage',
+    category: '機械・からくり',
     name: '4節リンク機構 (クランク・ロッカー)',
     description: 'モーター駆動のクランク回転運動を、連結棒を介してロッカーの往復揺動運動へ変換します。',
   },
   {
     id: 'atwood-pulley',
+    category: '機械・からくり',
     name: '固定滑車 & 動滑車システム',
     description: '固定滑車と動滑車を組み合わせた複合滑車。質量差による加速度と張力の分配を観察できます。',
   },
   {
     id: 'motor-pendulum',
+    category: '機械・からくり',
     name: 'モーター駆動 & ねじりばね機構',
     description: 'モーター付き回転アームと、ねじりばねで復元する3質点アーム・ピン連結振り子の実験です。',
   },
   {
     id: 'thruster-lander',
+    category: '機械・からくり',
     name: 'スラスター搭載ロケット剛体',
     description: '周期スラスターと手動噴射スラスターを備えた剛体ブロック。姿勢回転と浮遊制御を実験できます。',
   },
   {
     id: 'rotating-wall',
+    category: '衝突・たくさんの玉',
     name: '回転する壁 & 振動する床',
     description: '指定角速度で回るプロペラ壁と上下振動する床に弾かれる玉・剛体のカオス運動です。',
   },
   {
     id: 'newtons-cradle',
+    category: '衝突・たくさんの玉',
     name: 'ニュートンのゆりかご',
     description: '質点同士の完全弾性衝突により、運動量とエネルギーが反対端の玉へ伝わります。',
   },
   {
     id: 'rigid-shapes',
+    category: '剛体・積み木',
     name: '剛体（円・四角・三角）の転がり',
     description: '傾斜台の上を円盤・長方形・正三角形・直角三角形が衝突・回転しながら転がります。',
   },
   {
     id: 'double-pendulum',
+    category: '振り子・カオス',
     name: '二重振り子 (カオス)',
     description: '2本の剛体棒で連結された振り子。初期値に敏感な美しいカオス軌道を描きます。',
   },
   {
     id: 'brachistochrone',
+    category: '曲線・放物運動',
     name: '最速降下曲線 (サイクロイド vs 直線)',
     description: '曲線(サイクロイド)と直線の坂道で、どちらが早くゴールに到達するか比較できます。',
   },
   {
     id: 'rope-and-ramp',
+    category: '衝突・たくさんの玉',
     name: '紐とスロープの衝突',
     description: 'たるむ紐で吊るされた振り子と、反発する台への衝突実験です。',
   },
   {
     id: 'spring-pendulum',
+    category: 'ばね・波',
     name: 'バネ振り子',
     description: '伸縮するバネで吊るされた振り子。縦振動と回転運動が結合した軌道になります。',
   },
   {
     id: 'coupled-oscillators',
+    category: 'ばね・波',
     name: '連成バネ振動',
     description: '両端を固定された3連バネ。エネルギーが質点間を行き来する様子を観察できます。',
   },
   {
     id: 'three-body',
+    category: '宇宙・天体',
+    camera: { x: 0, y: 0, pixelsPerMeter: 130 },
     name: '3体問題 (8の字軌道)',
     description: '万有引力のみで引き合う3つの天体が無限の8の字を描く有名な周期解です。',
   },
 ];
+
+export const PRESET_CATEGORIES: PresetCategory[] = [
+  '剛体・積み木',
+  '振り子・カオス',
+  'ばね・波',
+  '宇宙・天体',
+  '曲線・放物運動',
+  '衝突・たくさんの玉',
+  '機械・からくり',
+];
+
+export const PRESETS: PresetMeta[] = [...BASIC_PRESETS, ...GALLERY_PRESETS];
 
 const cycloidRadius = 0.75;
 const cycloidSpec: CurveSpec = {
@@ -858,6 +884,24 @@ const PRESET_STATES: Record<string, WorldState> = {
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
+      {
+        id: 'b_top',
+        label: '5',
+        shape: { kind: 'rect', width: 4.4, height: 0.2 },
+        motionType: 'static',
+        x: 0,
+        y: 2.2,
+        angle: 0,
+        vx: 0,
+        vy: 0,
+        omega: 0,
+        mass: 100,
+        restitution: 0.8,
+        friction: 0.05,
+        color: '#64748b',
+        kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
+        trail: [],
+      },
     ],
     springs: [],
     rods: [],
@@ -1130,6 +1174,8 @@ const PRESET_STATES: Record<string, WorldState> = {
 };
 
 export function createPresetWorld(presetId: string): WorldState {
+  const gallery = GALLERY_PRESETS.find((p) => p.id === presetId);
+  if (gallery) return gallery.build();
   const source = PRESET_STATES[presetId] ?? PRESET_STATES['moving-wedge'];
   return structuredClone(source);
 }

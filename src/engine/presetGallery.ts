@@ -1,0 +1,1332 @@
+import type {
+  BodyShape,
+  Particle,
+  RigidBody,
+  Rod,
+  Spring,
+  Vec2,
+  WallCurve,
+  WallLine,
+  WorldSettings,
+  WorldState,
+} from './types';
+
+/**
+ * 追加プリセット集。
+ * 設計上の注意（エンジンの仕様）:
+ * - 直線壁 (walls) と曲線 (curves) に当たるのは質点だけ。剛体の床には static の剛体を使う。
+ * - ジョイントで繋いだ剛体同士も衝突するため、繋ぐときは隙間を空ける。
+ */
+
+export type PresetCategory =
+  | '振り子・カオス'
+  | 'ばね・波'
+  | '宇宙・天体'
+  | '曲線・放物運動'
+  | '衝突・たくさんの玉'
+  | '剛体・積み木'
+  | '機械・からくり';
+
+export interface PresetCamera {
+  x: number;
+  y: number;
+  pixelsPerMeter: number;
+}
+
+export interface PresetMeta {
+  id: string;
+  name: string;
+  description: string;
+  category: PresetCategory;
+  /** 省略時は標準の視点 */
+  camera?: PresetCamera;
+}
+
+interface GalleryPreset extends PresetMeta {
+  build: () => WorldState;
+}
+
+// --- 組み立て用ヘルパー ---
+
+const SKY = '#38bdf8';
+const PINK = '#f472b6';
+const GREEN = '#34d399';
+const AMBER = '#fbbf24';
+const VIOLET = '#a78bfa';
+const ROSE = '#fb7185';
+const SLATE = '#64748b';
+const PALE = '#cbd5e1';
+const COLORS = [SKY, PINK, GREEN, AMBER, VIOLET, ROSE];
+
+const G0 = 9.8;
+/** 質点の見た目の半径 (px) → 物理半径 (m) */
+const PX = 1 / 130;
+
+const DEFAULT_SETTINGS: WorldSettings = {
+  gravityY: G0,
+  gravityEnabled: true,
+  universalGravitationEnabled: false,
+  G: 1.0,
+  airDrag: 0,
+  substeps: 20,
+  maxTrailLength: 220,
+  particleCollisionsEnabled: false,
+  particleRestitution: 0.9,
+  particleFriction: 0.05,
+};
+
+type WorldParts = Partial<Omit<WorldState, 'settings' | 'time'>> & {
+  settings?: Partial<WorldSettings>;
+};
+
+/** 省略した要素を補い、表示ラベルを連番で振る */
+function world({ settings, ...parts }: WorldParts): WorldState {
+  const w: WorldState = {
+    time: 0,
+    particles: [],
+    bodies: [],
+    springs: [],
+    rods: [],
+    ropes: [],
+    pulleys: [],
+    torsionSprings: [],
+    hinges: [],
+    thrusters: [],
+    walls: [],
+    curves: [],
+    ...parts,
+    settings: { ...DEFAULT_SETTINGS, ...settings },
+  };
+  w.particles.forEach((p, i) => (p.label = `${i + 1}`));
+  w.bodies.forEach((b, i) => (b.label = `${i + 1}`));
+  return w;
+}
+
+function pt(id: string, x: number, y: number, opt: Partial<Particle> = {}): Particle {
+  return {
+    id,
+    label: id,
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    mass: 1,
+    isFixed: false,
+    color: SKY,
+    radius: 10,
+    trail: [],
+    ...opt,
+  };
+}
+
+function pin(id: string, x: number, y: number): Particle {
+  return pt(id, x, y, { isFixed: true, color: '#94a3b8', radius: 6 });
+}
+
+function body(
+  id: string,
+  shape: BodyShape,
+  x: number,
+  y: number,
+  opt: Partial<RigidBody> = {}
+): RigidBody {
+  return {
+    id,
+    label: id,
+    shape,
+    motionType: 'dynamic',
+    x,
+    y,
+    angle: 0,
+    vx: 0,
+    vy: 0,
+    omega: 0,
+    mass: 1,
+    restitution: 0.1,
+    friction: 0.5,
+    color: SKY,
+    kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
+    trail: [],
+    ...opt,
+  };
+}
+
+function floorBody(y: number, width = 7, friction = 0.6): RigidBody {
+  return body('b_floor', { kind: 'rect', width, height: 0.28 }, 0, y, {
+    motionType: 'static',
+    mass: 100,
+    restitution: 0,
+    friction,
+    color: SLATE,
+  });
+}
+
+function wall(
+  id: string,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  restitution = 0.5,
+  friction = 0.05,
+  color = SLATE
+): WallLine {
+  return { id, x1, y1, x2, y2, restitution, friction, color };
+}
+
+function boxWalls(hw: number, bottom: number, top: number, restitution: number): WallLine[] {
+  return [
+    wall('w_b', -hw, bottom, hw, bottom, restitution, 0),
+    wall('w_t', -hw, top, hw, top, restitution, 0),
+    wall('w_l', -hw, bottom, -hw, top, restitution, 0),
+    wall('w_r', hw, bottom, hw, top, restitution, 0),
+  ];
+}
+
+function rampCurve(id: string, points: Vec2[], restitution = 0, color = SKY): WallCurve {
+  return { id, mode: 'ramp', points, restitution, friction: 0, color };
+}
+
+function distance(a: Vec2, b: Vec2): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function rodBetween(a: Particle, b: Particle): Rod {
+  return { id: `r_${a.id}_${b.id}`, aId: a.id, bId: b.id, length: distance(a, b) };
+}
+
+function springBetween(a: Particle, b: Particle, k: number, damping: number, restLength?: number): Spring {
+  return {
+    id: `s_${a.id}_${b.id}`,
+    aId: a.id,
+    bId: b.id,
+    k,
+    damping,
+    restLength: restLength ?? distance(a, b),
+  };
+}
+
+/** 毎回同じ初期配置になる疑似乱数 [0, 1) */
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** 2 円の交点のうち、a→b の進行方向に対して左 (side=1) / 右 (side=-1) の点 */
+function circleIntersection(a: Vec2, ra: number, b: Vec2, rb: number, side: 1 | -1): Vec2 {
+  const d = distance(a, b);
+  const along = (ra * ra - rb * rb + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, ra * ra - along * along));
+  const ux = (b.x - a.x) / d;
+  const uy = (b.y - a.y) / d;
+  return { x: a.x + ux * along - side * uy * h, y: a.y + uy * along + side * ux * h };
+}
+
+// --- 振り子・カオス ---
+
+function pendulumWave(): WorldState {
+  const pivot = pin('p0', 0, 1.55);
+  const particles = [pivot];
+  const rods: Rod[] = [];
+  const count = 13;
+  const cycle = 40; // この秒数で全員がちょうど整数回振れる
+  const theta = (25 * Math.PI) / 180;
+  for (let i = 0; i < count; i++) {
+    const period = cycle / (18 + i);
+    const len = G0 * (period / (2 * Math.PI)) ** 2 * 1.75;
+    const bob = pt(`p${i + 1}`, pivot.x + len * Math.sin(theta), pivot.y - len * Math.cos(theta), {
+      color: `hsl(${190 + i * 13}, 85%, 65%)`,
+      radius: 7,
+    });
+    particles.push(bob);
+    rods.push(rodBetween(pivot, bob));
+  }
+  return world({ particles, rods, settings: { gravityY: G0 * 1.75, maxTrailLength: 14 } });
+}
+
+function chaosFan(): WorldState {
+  const pivot = pin('p0', 0, 0.9);
+  const particles = [pivot];
+  const rods: Rod[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a1 = 2.1 + i * 0.002;
+    const a2 = 2.5;
+    const p1 = pt(`a${i}`, pivot.x + 0.95 * Math.sin(a1), pivot.y - 0.95 * Math.cos(a1), {
+      color: COLORS[i],
+      radius: 6,
+    });
+    const p2 = pt(`b${i}`, p1.x + 0.95 * Math.sin(a2), p1.y - 0.95 * Math.cos(a2), {
+      color: COLORS[i],
+      radius: 9,
+    });
+    particles.push(p1, p2);
+    rods.push(rodBetween(pivot, p1), rodBetween(p1, p2));
+  }
+  return world({ particles, rods, settings: { substeps: 40, maxTrailLength: 70 } });
+}
+
+function triplePendulum(): WorldState {
+  const particles = [
+    pin('p0', 0, 0.9),
+    pt('p1', 0.7, 1.0, { color: SKY }),
+    pt('p2', 1.35, 1.25, { color: AMBER }),
+    pt('p3', 1.95, 1.6, { color: PINK }),
+  ];
+  const rods = [0, 1, 2].map((i) => rodBetween(particles[i], particles[i + 1]));
+  return world({ particles, rods, settings: { substeps: 24, maxTrailLength: 260 } });
+}
+
+function swingingAtwood(): WorldState {
+  return world({
+    particles: [
+      pin('p0', 0, 1.1),
+      pt('p1', 1.1, 1.1, { color: SKY, mass: 1 }),
+      pt('p2', 0, 0.0, { color: AMBER, mass: 2, radius: 15 }),
+    ],
+    pulleys: [{ id: 'pl', pulleyId: 'p0', aId: 'p1', bId: 'p2', length: 2.2 }],
+    settings: { substeps: 240, maxTrailLength: 500 },
+  });
+}
+
+function kapitza(): WorldState {
+  const gap = 0.08;
+  const len = 0.8;
+  const arm = gap + len / 2;
+  const make = (key: string, px: number, tilt: number, shaken: boolean, color: string) => ({
+    pivot: body(`b_piv_${key}`, { kind: 'circle', radius: 0.05 }, px, -0.4, {
+      motionType: shaken ? 'kinematic' : 'static',
+      color: SLATE,
+      kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: shaken ? 0.07 : 0, freq: 16 },
+    }),
+    rod: body(
+      `b_rod_${key}`,
+      { kind: 'rect', width: 0.08, height: len },
+      px - arm * Math.sin(tilt),
+      -0.4 + arm * Math.cos(tilt),
+      { angle: tilt, color, friction: 0 }
+    ),
+    hinge: {
+      id: `h_${key}`,
+      bodyAId: `b_rod_${key}`,
+      bodyBId: `b_piv_${key}`,
+      localAnchorA: { x: 0, y: -arm },
+      localAnchorB: { x: 0, y: 0 },
+      motorEnabled: false,
+      motorSpeed: 0,
+      maxMotorTorque: 0,
+      springEnabled: false,
+      springK: 0,
+      springDamping: 0,
+      restAngle: 0,
+    },
+  });
+  const a = make('a', -1.0, 0.3, true, SKY);
+  const b = make('b', 1.0, -0.3, false, PINK);
+  return world({
+    bodies: [a.pivot, a.rod, b.pivot, b.rod],
+    hinges: [a.hinge, b.hinge],
+    settings: { substeps: 32, airDrag: 0.6, maxTrailLength: 60 },
+  });
+}
+
+function beatPendulums(): WorldState {
+  const len = 1.6;
+  const theta = 0.42;
+  const a0 = pin('a0', -0.6, 1.5);
+  const b0 = pin('b0', 0.6, 1.5);
+  const a = pt('a1', a0.x - len * Math.sin(theta), a0.y - len * Math.cos(theta), { radius: 14 });
+  const b = pt('b1', b0.x, b0.y - len, { color: PINK, radius: 14 });
+  return world({
+    particles: [a0, b0, a, b],
+    rods: [rodBetween(a0, a), rodBetween(b0, b)],
+    springs: [springBetween(a, b, 1.4, 0, 1.2)],
+    settings: { maxTrailLength: 40 },
+  });
+}
+
+function whipRope(): WorldState {
+  const particles = [pin('p0', 0, 1.5)];
+  const rods: Rod[] = [];
+  for (let i = 1; i <= 16; i++) {
+    const p = pt(`p${i}`, i * 0.13, 1.5, {
+      mass: 0.2,
+      radius: i === 16 ? 8 : 4,
+      color: `hsl(${190 + i * 9}, 85%, 65%)`,
+    });
+    particles.push(p);
+    rods.push(rodBetween(particles[i - 1], p));
+  }
+  return world({ particles, rods, settings: { airDrag: 0.01, maxTrailLength: 30 } });
+}
+
+// --- ばね・波 ---
+
+function stringWave(): WorldState {
+  const count = 27;
+  const spacing = 4 / (count - 1);
+  const mass = 0.05;
+  const k = 60;
+  const rest = 0.1;
+  const speed = Math.sqrt((k * (spacing - rest) * spacing) / mass);
+  const particles: Particle[] = [];
+  const springs: Spring[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = -2 + i * spacing;
+    if (i === 0 || i === count - 1) {
+      particles.push(pin(`p${i}`, x, 0.2));
+    } else {
+      const u = (x + 1.2) / 0.26;
+      const y = 0.45 * Math.exp(-u * u);
+      particles.push(
+        pt(`p${i}`, x, 0.2 + y, {
+          mass,
+          radius: 5,
+          vy: (speed * 2 * u * y) / 0.26, // 右向きに進む波になる初速
+          color: `hsl(${190 + i * 5}, 85%, 65%)`,
+        })
+      );
+    }
+    if (i > 0) springs.push(springBetween(particles[i - 1], particles[i], k, 0, rest));
+  }
+  return world({ particles, springs, settings: { gravityEnabled: false, maxTrailLength: 0 } });
+}
+
+function resonance(): WorldState {
+  const particles: Particle[] = [];
+  const springs: Spring[] = [];
+  const freqs = [0.7, 0.85, 1.0, 1.15, 1.3];
+  const thrusters = freqs.map((f, i) => {
+    const x = -1.6 + i * 0.8;
+    const top = pin(`a${i}`, x, 1.7);
+    const bob = pt(`p${i}`, x, 0.3, { color: COLORS[i], radius: 13 });
+    particles.push(top, bob);
+    springs.push(springBetween(top, bob, (2 * Math.PI * f) ** 2, 0.3));
+    return {
+      id: `th${i}`,
+      targetKind: 'particle' as const,
+      targetId: bob.id,
+      localOffset: { x: 0, y: 0 },
+      localAngle: Math.PI / 2,
+      mode: 'oscillating' as const,
+      force: 0,
+      oscAmplitude: 1.5,
+      oscFreq: 1.0,
+      manualActive: false,
+    };
+  });
+  return world({ particles, springs, thrusters, settings: { gravityEnabled: false, maxTrailLength: 50 } });
+}
+
+function springFlower(): WorldState {
+  const center = pin('p0', 0, 0.25);
+  const bobs = [
+    pt('p1', 1.7, 0.25, { vy: 1.5, color: SKY, radius: 8 }),
+    pt('p2', -0.85, 0.25 + 1.47, { vx: -1.5 * 0.866, vy: -0.75, color: PINK, radius: 8 }),
+    pt('p3', -0.85, 0.25 - 1.47, { vx: 1.5 * 0.866, vy: -0.75, color: AMBER, radius: 8 }),
+  ];
+  return world({
+    particles: [center, ...bobs],
+    springs: bobs.map((b) => springBetween(center, b, 14, 0, 0.9)),
+    settings: { gravityEnabled: false, maxTrailLength: 420 },
+  });
+}
+
+function slinkyDrop(): WorldState {
+  const count = 14;
+  const g = 1.2;
+  const mass = 0.1;
+  const k = 6.8;
+  const rest = 0.08;
+  const particles: Particle[] = [];
+  const springs: Spring[] = [];
+  let y = 2.1;
+  for (let i = 0; i < count; i++) {
+    // 吊り下げてつり合った長さ（自分より下の重さで伸びる）
+    if (i > 0) y -= rest + ((count - i) * mass * g) / k;
+    particles.push(pt(`p${i}`, -0.4, y, { mass, radius: 5, color: `hsl(${190 + i * 11}, 85%, 65%)` }));
+    if (i > 0) springs.push(springBetween(particles[i - 1], particles[i], k, 0.05, rest));
+  }
+  particles.push(pt('ball', 0.5, 2.1, { color: AMBER, radius: 10 }));
+  return world({
+    particles,
+    springs,
+    walls: [wall('w_floor', -2, -1.6, 2, -1.6, 0.2, 0.3)],
+    settings: { gravityY: g, particleCollisionsEnabled: true, particleRestitution: 0.1, maxTrailLength: 0 },
+  });
+}
+
+function jelly(): WorldState {
+  const cols = 5;
+  const rows = 4;
+  const d = 0.22;
+  const grid: Particle[][] = [];
+  const springs: Spring[] = [];
+  for (let r = 0; r < rows; r++) {
+    grid.push([]);
+    for (let c = 0; c < cols; c++) {
+      grid[r].push(
+        pt(`p${r}_${c}`, -1.75 + c * d, 1.1 + r * d, {
+          mass: 0.1,
+          radius: 6,
+          color: `hsl(${150 + r * 14 + c * 8}, 80%, 62%)`,
+        })
+      );
+    }
+  }
+  const link = (a: Particle, b: Particle) => springs.push(springBetween(a, b, 250, 0.8));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (c + 1 < cols) link(grid[r][c], grid[r][c + 1]);
+      if (r + 1 < rows) link(grid[r][c], grid[r + 1][c]);
+      if (c + 1 < cols && r + 1 < rows) {
+        link(grid[r][c], grid[r + 1][c + 1]);
+        link(grid[r][c + 1], grid[r + 1][c]);
+      }
+    }
+  }
+  return world({
+    particles: grid.flat(),
+    springs,
+    walls: [
+      wall('w_ramp', -2.1, 0.4, -0.2, -0.5, 0.3, 0.02, GREEN),
+      wall('w_floor', -2.1, -1.2, 2.1, -1.2, 0.5, 0.1),
+      wall('w_l', -2.1, -1.2, -2.1, 2.2, 0.5),
+      wall('w_r', 2.1, -1.2, 2.1, 0.8, 0.5),
+    ],
+    settings: { particleCollisionsEnabled: true, particleRestitution: 0.2, maxTrailLength: 0 },
+  });
+}
+
+function trampoline(): WorldState {
+  const count = 15;
+  const spacing = 3.6 / (count - 1);
+  const particles: Particle[] = [];
+  const springs: Spring[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = -1.8 + i * spacing;
+    particles.push(
+      i === 0 || i === count - 1
+        ? pin(`p${i}`, x, -0.3)
+        : pt(`p${i}`, x, -0.3, { mass: 0.15, radius: 7, color: SKY })
+    );
+    if (i > 0) springs.push(springBetween(particles[i - 1], particles[i], 900, 0.3, spacing * 0.85));
+  }
+  return world({
+    particles,
+    springs,
+    bodies: [
+      body('b_ball', { kind: 'circle', radius: 0.24 }, -0.45, 1.3, { mass: 1.5, color: AMBER, friction: 0.2 }),
+      body('b_box', { kind: 'rect', width: 0.42, height: 0.42 }, 0.5, 1.9, {
+        mass: 1.2,
+        angle: 0.3,
+        color: PINK,
+        friction: 0.2,
+      }),
+    ],
+    settings: { particleRestitution: 0.2, maxTrailLength: 60 },
+  });
+}
+
+// --- 宇宙・天体 ---
+
+function solarSystem(): WorldState {
+  const sunMass = 4;
+  const sun = pt('sun', 0, 0, { isFixed: true, mass: sunMass, radius: 20, color: '#fde047' });
+  const orbits: [number, number, string, number][] = [
+    [0.45, 0.4, PALE, 5],
+    [0.7, 2.6, AMBER, 7],
+    [1.0, 4.4, SKY, 8],
+    [1.32, 5.5, VIOLET, 9],
+  ];
+  const planets = orbits.map(([r, a, color, radius], i) => {
+    const v = Math.sqrt(sunMass / r);
+    return pt(`pl${i}`, r * Math.cos(a), r * Math.sin(a), {
+      vx: -v * Math.sin(a),
+      vy: v * Math.cos(a),
+      mass: 0.001,
+      color,
+      radius,
+    });
+  });
+  // 月を連れた惑星（重いと他の惑星の軌道を乱すので、軽くして一番外側に置く）
+  const r = 2.1;
+  const hostMass = 0.02;
+  const moonDistance = 0.1;
+  const v = Math.sqrt(sunMass / r);
+  const planet = pt('host', r, 0, { vy: v, mass: hostMass, color: GREEN, radius: 8 });
+  const moon = pt('moon', r + moonDistance, 0, {
+    vy: v + Math.sqrt(hostMass / moonDistance),
+    mass: 0.00001,
+    color: PALE,
+    radius: 3,
+  });
+  return world({
+    particles: [sun, ...planets, planet, moon],
+    settings: {
+      gravityEnabled: false,
+      universalGravitationEnabled: true,
+      substeps: 32,
+      maxTrailLength: 150,
+    },
+  });
+}
+
+function keplerComets(): WorldState {
+  const M = 4;
+  const a = 1.2;
+  const sun = pt('sun', 0, 0, { isFixed: true, mass: M, radius: 16, color: '#fde047' });
+  const comets = [0, 0.3, 0.55, 0.75].map((e, i) => {
+    const dir = (i * Math.PI) / 2 + 0.3;
+    const r = a * (1 + e);
+    const v = Math.sqrt(((M / a) * (1 - e)) / (1 + e));
+    return pt(`c${i}`, r * Math.cos(dir), r * Math.sin(dir), {
+      vx: -v * Math.sin(dir),
+      vy: v * Math.cos(dir),
+      mass: 0.0001,
+      color: COLORS[i],
+      radius: 8,
+    });
+  });
+  return world({
+    particles: [sun, ...comets],
+    settings: {
+      gravityEnabled: false,
+      universalGravitationEnabled: true,
+      substeps: 32,
+      maxTrailLength: 250,
+    },
+  });
+}
+
+function binaryStars(): WorldState {
+  const m = 2;
+  const half = 0.3;
+  const v = Math.sqrt((2 * m) / (2 * half)) / 2;
+  const planet = (id: string, r: number, dir: number, color: string) => {
+    const vp = Math.sqrt((2 * m) / r) * dir;
+    return pt(id, 0, r * dir, { vx: -vp * dir, mass: 0.0005, color, radius: 7 });
+  };
+  return world({
+    particles: [
+      pt('s1', half, 0, { vy: v, mass: m, radius: 14, color: AMBER }),
+      pt('s2', -half, 0, { vy: -v, mass: m, radius: 14, color: ROSE }),
+      planet('p1', 1.4, 1, SKY),
+      planet('p2', 2.1, -1, GREEN),
+    ],
+    settings: {
+      gravityEnabled: false,
+      universalGravitationEnabled: true,
+      substeps: 32,
+      maxTrailLength: 300,
+    },
+  });
+}
+
+/** Šuvakov & Dmitrašinović (2013) の周期解「蛾 I」の初期条件 */
+function threeBodyMoth(): WorldState {
+  // 近接時の力の緩和 (softening) の影響を減らすため、同じ周期のまま 10 倍に拡大して解く
+  const scale = 10;
+  const vx = 0.46444 * scale;
+  const vy = 0.39606 * scale;
+  return world({
+    particles: [
+      pt('p1', -scale, 0, { vx, vy, color: SKY, radius: 9 }),
+      pt('p2', scale, 0, { vx, vy, color: PINK, radius: 9 }),
+      pt('p3', 0, 0, { vx: -2 * vx, vy: -2 * vy, color: AMBER, radius: 9 }),
+    ],
+    settings: {
+      gravityEnabled: false,
+      universalGravitationEnabled: true,
+      G: scale ** 3,
+      substeps: 60,
+      maxTrailLength: 900,
+    },
+  });
+}
+
+// --- 曲線・放物運動 ---
+
+function projectileFan(): WorldState {
+  const v = 5.8;
+  return world({
+    particles: [15, 30, 45, 60, 75].map((deg, i) => {
+      const a = (deg * Math.PI) / 180;
+      return pt(`p${i}`, -1.8, -1.12, {
+        vx: v * Math.cos(a),
+        vy: v * Math.sin(a),
+        color: COLORS[i],
+        radius: 8,
+      });
+    }),
+    walls: [wall('w_floor', -2.3, -1.2, 2.3, -1.2, 0, 1)],
+    settings: { maxTrailLength: 400 },
+  });
+}
+
+function monkeyHunting(): WorldState {
+  const from = { x: -1.9, y: -1.0 };
+  const target = { x: 1.5, y: 1.5 };
+  const d = distance(from, target);
+  const v = 9;
+  return world({
+    particles: [
+      pt('bullet', from.x, from.y, {
+        vx: (v * (target.x - from.x)) / d,
+        vy: (v * (target.y - from.y)) / d,
+        mass: 0.4,
+        color: SKY,
+        radius: 7,
+      }),
+      pt('monkey', target.x, target.y, { color: AMBER, radius: 14 }),
+    ],
+    walls: [wall('w_floor', -2.3, -1.3, 2.8, -1.3, 0.5, 0.3)],
+    settings: { particleCollisionsEnabled: true, particleRestitution: 0.4, maxTrailLength: 300 },
+  });
+}
+
+function loopTheLoop(): WorldState {
+  const R = 0.7;
+  const bottom = -1.3;
+  const height = 2.5;
+  const run = 2.3;
+  const surface = (u: number) => ({ x: -run + run * u, y: bottom + height * (1 - u) ** 2 });
+  const points: Vec2[] = [];
+  for (let i = 0; i <= 60; i++) points.push(surface(i / 60));
+  for (let i = 1; i <= 80; i++) {
+    const phi = ((200 * Math.PI) / 180) * (i / 80);
+    points.push({ x: R * Math.sin(phi), y: bottom + R - R * Math.cos(phi) });
+  }
+  // 斜面の法線方向に玉の半径だけ浮かせて置く
+  const place = (id: string, u: number, color: string) => {
+    const p = surface(u);
+    const slope = (-2 * height * (1 - u)) / run;
+    const n = Math.hypot(slope, 1);
+    const r = 9 * PX + 0.002;
+    return pt(id, p.x + (-slope / n) * r, p.y + r / n, { color, radius: 9 });
+  };
+  return world({
+    particles: [place('high', 0.03, SKY), place('low', 0.33, PINK)],
+    curves: [rampCurve('c_loop', points, 0.1, VIOLET)],
+    settings: { substeps: 24, maxTrailLength: 130 },
+  });
+}
+
+// --- 衝突・たくさんの玉 ---
+
+function galileanCannon(): WorldState {
+  const floorY = -1.3;
+  const drop = 0.25;
+  const specs = [
+    { radius: 24, mass: 3, color: SKY },
+    { radius: 16, mass: 1, color: PINK },
+    { radius: 9, mass: 0.5, color: AMBER },
+  ];
+  const particles: Particle[] = [];
+  [1, 2, 3].forEach((n, col) => {
+    let y = floorY + drop;
+    for (let i = 0; i < n; i++) {
+      const r = specs[i].radius * PX;
+      y += r;
+      particles.push(pt(`p${col}_${i}`, -1.2 + col * 1.2, y, specs[i]));
+      y += r + 0.012;
+    }
+  });
+  return world({
+    particles,
+    walls: [wall('w_floor', -2.2, floorY, 2.2, floorY, 1, 0)],
+    settings: {
+      particleCollisionsEnabled: true,
+      particleRestitution: 1,
+      particleFriction: 0,
+      substeps: 24,
+      maxTrailLength: 60,
+    },
+  });
+}
+
+function billiards(): WorldState {
+  const gap = 0.158;
+  const particles = [pt('cue', -1.4, 0.262, { vx: 7.5, color: '#f8fafc' })];
+  for (let col = 0; col < 5; col++) {
+    for (let row = 0; row <= col; row++) {
+      particles.push(
+        pt(`b${col}_${row}`, 0.5 + col * gap * 0.8661, 0.25 + (row - col / 2) * gap, {
+          color: COLORS[(col * 2 + row) % COLORS.length],
+        })
+      );
+    }
+  }
+  return world({
+    particles,
+    walls: boxWalls(2.1, -0.95, 1.45, 0.85),
+    settings: {
+      gravityEnabled: false,
+      airDrag: 0.3,
+      particleCollisionsEnabled: true,
+      particleRestitution: 0.97,
+      particleFriction: 0,
+      maxTrailLength: 45,
+    },
+  });
+}
+
+function brownian(): WorldState {
+  const rand = seededRandom(7);
+  const particles = [pt('big', 0, 0.25, { mass: 4, radius: 38, color: AMBER })];
+  for (let i = 0; i < 28; i++) {
+    const ring = 0.75 + 0.35 * (i % 3);
+    const a = (i / 28) * 2 * Math.PI;
+    const dir = rand() * 2 * Math.PI;
+    particles.push(
+      pt(`p${i}`, ring * Math.cos(a), 0.25 + ring * Math.sin(a), {
+        vx: 3.5 * Math.cos(dir),
+        vy: 3.5 * Math.sin(dir),
+        mass: 0.25,
+        radius: 5,
+        color: SKY,
+      })
+    );
+  }
+  return world({
+    particles,
+    walls: boxWalls(1.9, -1.2, 1.7, 1),
+    settings: {
+      gravityEnabled: false,
+      particleCollisionsEnabled: true,
+      particleRestitution: 1,
+      particleFriction: 0,
+      maxTrailLength: 60,
+    },
+  });
+}
+
+function galtonBoard(): WorldState {
+  const rand = seededRandom(20);
+  const pitch = 0.24;
+  const floorY = -1.9;
+  const hw = pitch * 6.5;
+  const walls: WallLine[] = [
+    wall('w_floor', -hw, floorY, hw, floorY, 0, 0.5),
+    wall('w_l', -hw, floorY, -hw, 2, 0.2, 0),
+    wall('w_r', hw, floorY, hw, 2, 0.2, 0),
+  ];
+  // 釘: 1 段ごとに半ピッチずらす
+  for (let row = 0; row < 8; row++) {
+    const y = 1.6 - row * 0.21;
+    for (let k = -6; k <= 6; k++) {
+      const x = k * pitch + (row % 2) * (pitch / 2);
+      if (Math.abs(x) < 1.5) walls.push(wall(`pin_${row}_${k}`, x - 0.008, y, x + 0.008, y, 0.5, 0, PALE));
+    }
+  }
+  // 受け皿の仕切り
+  for (let k = -6; k < 6; k++) {
+    const x = (k + 0.5) * pitch;
+    walls.push(wall(`bin_${k}`, x, floorY, x, -0.25, 0, 0));
+  }
+  const particles = Array.from({ length: 30 }, (_, i) =>
+    pt(`p${i}`, (rand() - 0.5) * 0.06, 2 + i * 0.55, {
+      radius: 11,
+      mass: 0.2,
+      color: COLORS[i % COLORS.length],
+    })
+  );
+  return world({
+    particles,
+    walls,
+    settings: {
+      airDrag: 0.4,
+      particleCollisionsEnabled: true,
+      particleRestitution: 0.1,
+      maxTrailLength: 12,
+    },
+  });
+}
+
+function bingoMachine(): WorldState {
+  const R = 1.35;
+  const cy = 0.3;
+  const points: Vec2[] = [];
+  for (let i = 0; i <= 96; i++) {
+    const a = (i / 96) * 2 * Math.PI;
+    points.push({ x: R * Math.cos(a), y: cy + R * Math.sin(a) });
+  }
+  const blade = (id: string, angle: number) =>
+    body(id, { kind: 'rect', width: 2.36, height: 0.08 }, 0, cy, {
+      motionType: 'kinematic',
+      angle,
+      color: VIOLET,
+      restitution: 0.4,
+      kinematic: { vx: 0, vy: 0, omega: 5, ampX: 0, ampY: 0, freq: 1 },
+    });
+  const particles = Array.from({ length: 18 }, (_, i) => {
+    const a = ((i + 0.5) / 18) * 2 * Math.PI;
+    return pt(`p${i}`, 1.12 * Math.cos(a), cy + 1.12 * Math.sin(a), {
+      radius: 14,
+      mass: 0.3,
+      color: COLORS[i % COLORS.length],
+    });
+  });
+  return world({
+    particles,
+    bodies: [blade('b_1', 0), blade('b_2', Math.PI / 2)],
+    curves: [rampCurve('c_drum', points, 0.6, SLATE)],
+    settings: { particleCollisionsEnabled: true, particleRestitution: 0.6, maxTrailLength: 16 },
+  });
+}
+
+// --- 剛体・積み木 ---
+
+function dominoes(): WorldState {
+  const top = -0.96;
+  const bodies = [floorBody(top - 0.14, 16)];
+  for (let i = 0; i < 12; i++) {
+    bodies.push(
+      body(`d${i}`, { kind: 'rect', width: 0.09, height: 0.62 }, -1.35 + i * 0.27, top + 0.31, {
+        mass: 0.6,
+        restitution: 0,
+        friction: 0.35,
+        color: `hsl(${190 + i * 13}, 80%, 62%)`,
+      })
+    );
+  }
+  bodies.push(
+    body('b_ball', { kind: 'circle', radius: 0.16 }, -2.2, top + 0.45, { vx: 2.2, mass: 1, color: AMBER })
+  );
+  return world({ bodies, settings: { substeps: 24, maxTrailLength: 40 } });
+}
+
+function wreckingBall(): WorldState {
+  const top = -1.16;
+  const s = 0.34;
+  const bodies = [floorBody(top - 0.14, 24)];
+  const rows = 4;
+  for (let r = 0; r < rows; r++) {
+    const n = rows - r;
+    for (let i = 0; i < n; i++) {
+      bodies.push(
+        body(
+          `box${r}_${i}`,
+          { kind: 'rect', width: s, height: s },
+          1.0 + (i - (n - 1) / 2) * (s + 0.03),
+          top + s / 2 + r * s,
+          { mass: 0.5, restitution: 0, color: COLORS[(r + i) % COLORS.length] }
+        )
+      );
+    }
+  }
+  const pivot = pin('p0', 0, 2.1);
+  const len = 2.6;
+  const theta = 1.25;
+  const ball = pt('ball', -len * Math.sin(theta), 2.1 - len * Math.cos(theta), {
+    mass: 6,
+    radius: 26,
+    color: PALE,
+  });
+  return world({
+    particles: [pivot, ball],
+    ropes: [{ id: 'rope', aId: 'p0', bId: 'ball', length: len }],
+    bodies,
+    settings: { substeps: 24, particleRestitution: 0.1, maxTrailLength: 60 },
+  });
+}
+
+function catapult(): WorldState {
+  const top = -1.16;
+  const half = 1.3;
+  const pivotY = top + 0.4;
+  const tilt = 0.24;
+  const onPlank = (along: number, up: number) => ({
+    x: along * Math.cos(tilt) - up * Math.sin(tilt),
+    y: pivotY + along * Math.sin(tilt) + up * Math.cos(tilt),
+  });
+  const load = onPlank(-1.1, 0.05 + 0.1);
+  return world({
+    bodies: [
+      floorBody(top - 0.14, 16),
+      body('b_plank', { kind: 'rect', width: half * 2, height: 0.1 }, 0, pivotY, {
+        angle: tilt,
+        mass: 1,
+        color: VIOLET,
+      }),
+      body('b_load', { kind: 'rect', width: 0.2, height: 0.2 }, load.x, load.y, {
+        angle: tilt,
+        mass: 0.3,
+        color: AMBER,
+      }),
+      body('b_weight', { kind: 'rect', width: 0.5, height: 0.5 }, 1.0, 1.7, {
+        mass: 6,
+        restitution: 0,
+        color: ROSE,
+      }),
+    ],
+    hinges: [
+      {
+        id: 'h_pivot',
+        bodyAId: 'b_plank',
+        bodyBId: null,
+        localAnchorA: { x: 0, y: 0 },
+        localAnchorB: { x: 0, y: pivotY },
+        motorEnabled: false,
+        motorSpeed: 0,
+        maxMotorTorque: 0,
+        springEnabled: false,
+        springK: 0,
+        springDamping: 0,
+        restAngle: 0,
+      },
+    ],
+    settings: { substeps: 24, maxTrailLength: 200 },
+  });
+}
+
+function rollingRace(): WorldState {
+  const tilt = -0.28;
+  const len = 4;
+  const ramp = (id: string, y: number) =>
+    body(id, { kind: 'rect', width: len, height: 0.12 }, 0, y, {
+      motionType: 'static',
+      angle: tilt,
+      mass: 100,
+      restitution: 0,
+      friction: 0.9,
+      color: SLATE,
+    });
+  const onRamp = (y: number, up: number) => ({
+    x: -1.7 * Math.cos(tilt) - (0.06 + up) * Math.sin(tilt),
+    y: y - 1.7 * Math.sin(tilt) + (0.06 + up) * Math.cos(tilt),
+  });
+  const slide = onRamp(1.1, 0.14);
+  const roll = onRamp(-0.4, 0.14);
+  return world({
+    bodies: [
+      ramp('b_ramp1', 1.1),
+      ramp('b_ramp2', -0.4),
+      body('b_box', { kind: 'rect', width: 0.28, height: 0.28 }, slide.x, slide.y, {
+        angle: tilt,
+        restitution: 0,
+        friction: 0,
+        color: PINK,
+      }),
+      body('b_disc', { kind: 'circle', radius: 0.14 }, roll.x, roll.y, {
+        restitution: 0,
+        friction: 0.9,
+        color: SKY,
+      }),
+    ],
+    settings: { maxTrailLength: 200 },
+  });
+}
+
+// --- 機械・からくり ---
+
+/** テオ・ヤンセン機構（1 本のクランクで左右 2 脚を動かす） */
+function jansenLegs(): WorldState {
+  const S = 0.0165;
+  const oy = 0.75;
+  const toWorld = (p: Vec2, mirror: 1 | -1): Vec2 => ({ x: p.x * S * mirror, y: oy + p.y * S });
+  const crankAngle = Math.PI / 2; // 左右対称な姿勢から始める
+  const crankLocal = { x: 15 * Math.cos(crankAngle), y: 15 * Math.sin(crankAngle) };
+  const hub = pin('hub', 0, oy);
+  const crankPos = toWorld(crankLocal, 1);
+  const crank = pt('crank', crankPos.x, crankPos.y, { mass: 12, vx: 1.0, color: AMBER, radius: 9 });
+  const particles = [hub, crank];
+  const rods = [rodBetween(hub, crank)];
+
+  ([1, -1] as const).forEach((mirror) => {
+    const key = mirror === 1 ? 'L' : 'R';
+    const color = mirror === 1 ? SKY : PINK;
+    const B = { x: -38, y: -7.8 };
+    const upper = circleIntersection(B, 41.5, crankLocal, 50, 1);
+    const lower = circleIntersection(B, 39.3, crankLocal, 61.9, -1);
+    const back = circleIntersection(B, 40.1, upper, 55.8, 1);
+    const knee = circleIntersection(back, 39.4, lower, 36.7, -1);
+    const foot = circleIntersection(knee, 65.7, lower, 49, -1);
+    const joint = (name: string, p: Vec2, radius = 5) => {
+      const q = toWorld(p, mirror);
+      return pt(`${name}${key}`, q.x, q.y, { mass: 0.1, radius, color });
+    };
+    const base = toWorld(B, mirror);
+    const pB = pin(`base${key}`, base.x, base.y);
+    const pU = joint('upper', upper);
+    const pLow = joint('lower', lower);
+    const pBack = joint('back', back);
+    const pKnee = joint('knee', knee);
+    const pFoot = joint('foot', foot, 9);
+    particles.push(pB, pU, pLow, pBack, pKnee, pFoot);
+    rods.push(
+      rodBetween(crank, pU),
+      rodBetween(crank, pLow),
+      rodBetween(pB, pU),
+      rodBetween(pB, pLow),
+      rodBetween(pB, pBack),
+      rodBetween(pU, pBack),
+      rodBetween(pBack, pKnee),
+      rodBetween(pLow, pKnee),
+      rodBetween(pKnee, pFoot),
+      rodBetween(pLow, pFoot)
+    );
+  });
+  return world({ particles, rods, settings: { gravityEnabled: false, substeps: 24, maxTrailLength: 110 } });
+}
+
+/** ポースリエ・リプキン機構（円運動を厳密な直線運動に変える） */
+function peaucellier(): WorldState {
+  const ox = -1.3;
+  const oy = 0.25;
+  const L = 1.5;
+  const s = 0.6;
+  const OB = 1.1;
+  const OD = (L * L - s * s) / OB;
+  const mid = (OB + OD) / 2;
+  const h = Math.sqrt(L * L - mid * mid);
+  const O = pin('O', ox, oy);
+  const Q = pin('Q', ox + OB / 2, oy);
+  const anchor = pin('anchor', ox + OB + 0.45, oy);
+  const B = pt('B', ox + OB, oy, { vy: 1.1, mass: 4, color: AMBER, radius: 10 });
+  const A = pt('A', ox + mid, oy + h, { mass: 0.1, color: SKY, radius: 6 });
+  const C = pt('C', ox + mid, oy - h, { mass: 0.1, color: SKY, radius: 6 });
+  const D = pt('D', ox + OD, oy, { mass: 0.1, color: PINK, radius: 10 });
+  return world({
+    particles: [O, Q, anchor, B, A, C, D],
+    rods: [
+      rodBetween(O, A),
+      rodBetween(O, C),
+      rodBetween(A, B),
+      rodBetween(B, C),
+      rodBetween(C, D),
+      rodBetween(D, A),
+      rodBetween(Q, B),
+    ],
+    springs: [springBetween(anchor, B, 40, 0, 0)],
+    settings: { gravityEnabled: false, substeps: 24, maxTrailLength: 160 },
+  });
+}
+
+export const GALLERY_PRESETS: GalleryPreset[] = [
+  {
+    id: 'pendulum-wave',
+    name: 'ペンデュラムウェーブ (13連振り子)',
+    category: '振り子・カオス',
+    description: '長さが少しずつ違う13個の振り子。そろった動きがほどけて波やらせん模様になり、約40秒でまた全員がそろいます。',
+    build: pendulumWave,
+  },
+  {
+    id: 'chaos-fan',
+    name: 'バタフライ効果 (6つの二重振り子)',
+    category: '振り子・カオス',
+    description: '初期角度が0.002radずつ違うだけの6つの二重振り子。最初はぴったり重なっていますが、やがて全く別の動きになります。',
+    build: chaosFan,
+  },
+  {
+    id: 'triple-pendulum',
+    name: '三重振り子',
+    category: '振り子・カオス',
+    description: '二重振り子よりさらに激しいカオス。先端の軌跡は二度と同じ形になりません。',
+    build: triplePendulum,
+  },
+  {
+    id: 'swinging-atwood',
+    name: '揺れるアトウッドの滑車',
+    category: '振り子・カオス',
+    description: '滑車の片側だけを揺らすと、重い側のおもりが遠心力で引き上げられ、軽い側が複雑な模様を描き続けます。',
+    build: swingingAtwood,
+  },
+  {
+    id: 'kapitza',
+    name: 'カピッツァの逆立ち振り子',
+    category: '振り子・カオス',
+    description: '支点を高速で上下に振動させると、棒は逆立ちしたまま安定します (左)。振動しない棒は倒れてしまいます (右)。',
+    build: kapitza,
+  },
+  {
+    id: 'beat-pendulums',
+    name: '共鳴する2つの振り子 (うなり)',
+    category: '振り子・カオス',
+    description: '弱いばねでつないだ2つの振り子。片方の揺れがもう片方へ完全に移り、また戻ってきます。',
+    build: beatPendulums,
+  },
+  {
+    id: 'whip-rope',
+    name: 'しなるロープ (16連結)',
+    category: '振り子・カオス',
+    description: '水平に伸ばしたロープを放すと、エネルギーが先端に集まり、ムチのように加速します。',
+    build: whipRope,
+  },
+  {
+    id: 'string-wave',
+    name: '弦を伝わる波と反射',
+    category: 'ばね・波',
+    description: 'ばねでつないだ弦の上を山形の波が進みます。固定端で反射すると、山が谷にひっくり返ります。',
+    build: stringWave,
+  },
+  {
+    id: 'resonance',
+    name: '共振 (揺れるのは1つだけ)',
+    category: 'ばね・波',
+    description: '5つのおもりを同じ力・同じ1Hzで揺らします。固有振動数が1Hzの中央だけが大きく揺れ始めます。',
+    build: resonance,
+  },
+  {
+    id: 'spring-flower',
+    name: 'ばねが描く花模様',
+    category: 'ばね・波',
+    description: '無重力でばねにつながれて回る3つの玉。近づいたり離れたりしながら、花びらのような軌跡を重ねます。',
+    build: springFlower,
+  },
+  {
+    id: 'slinky-drop',
+    name: 'スリンキー落下 (宙に浮く下端)',
+    category: 'ばね・波',
+    description: '吊るしたばねの上端を放すと、縮みが届くまで下端は空中に止まって見えます。右の玉は同時に放した比較用です (弱い重力)。',
+    build: slinkyDrop,
+  },
+  {
+    id: 'jelly',
+    name: 'ぷるぷるゼリー (ソフトボディ)',
+    category: 'ばね・波',
+    description: '質点をばねの網でつないだやわらかい物体。坂を転げ落ちて変形し、弾みます。',
+    build: jelly,
+  },
+  {
+    id: 'trampoline',
+    name: 'トランポリン',
+    category: 'ばね・波',
+    description: 'ばねの膜の上で、ボールと箱が弾みながら互いに影響し合います。',
+    build: trampoline,
+  },
+  {
+    id: 'solar-system',
+    name: 'ミニ太陽系 (月つき惑星)',
+    category: '宇宙・天体',
+    description: '内側の惑星ほど速く回ります。緑の惑星は、小さな月を連れて公転しています。',
+    camera: { x: 0, y: 0, pixelsPerMeter: 115 },
+    build: solarSystem,
+  },
+  {
+    id: 'kepler-comets',
+    name: 'ケプラーの第3法則 (同時に帰る彗星)',
+    category: '宇宙・天体',
+    description: '円から細長い楕円まで形は違っても、長半径が同じなら周期は同じ。4つの彗星は約4.1秒ごとに同時に出発点へ戻ります。',
+    camera: { x: 0, y: 0, pixelsPerMeter: 115 },
+    build: keplerComets,
+  },
+  {
+    id: 'binary-stars',
+    name: '連星をまわる惑星',
+    category: '宇宙・天体',
+    description: '互いに回り合う2つの恒星と、その外側を回る2つの惑星。太陽が2つある世界です。',
+    camera: { x: 0, y: 0, pixelsPerMeter: 115 },
+    build: binaryStars,
+  },
+  {
+    id: 'three-body-moth',
+    name: '3体問題 (蛾の軌道)',
+    category: '宇宙・天体',
+    description: '2013年に発表された3体問題の周期解の1つ。約15秒かけて、3つの星が蛾の羽のような模様を描きます。',
+    camera: { x: 0, y: 0, pixelsPerMeter: 18 },
+    build: threeBodyMoth,
+  },
+  {
+    id: 'projectile-fan',
+    name: '投げる角度くらべ (15°〜75°)',
+    category: '曲線・放物運動',
+    description: '同じ速さで角度だけ変えて投げます。45°が最も遠くへ飛び、30°と60°、15°と75°は同じ場所に落ちます。',
+    build: projectileFan,
+  },
+  {
+    id: 'monkey-hunting',
+    name: 'モンキーハンティング',
+    category: '曲線・放物運動',
+    description: '玉を撃つと同時に的が落下を始めます。どちらも同じだけ落ちるので、まっすぐ狙った玉は必ず当たります。',
+    build: monkeyHunting,
+  },
+  {
+    id: 'loop-the-loop',
+    name: '宙返りループ (高さの限界)',
+    category: '曲線・放物運動',
+    description: 'ループ半径の2.5倍より高い所から滑る青い玉は一周の頂上を越えますが、低い所からのピンクの玉は途中で落ちます。',
+    build: loopTheLoop,
+  },
+  {
+    id: 'galilean-cannon',
+    name: 'すっとびボール (ガリレオの大砲)',
+    category: '衝突・たくさんの玉',
+    description: '玉を重ねて落とすと、一番上の玉が落とした高さの何倍も跳ね上がります。1段・2段・3段で比べられます。',
+    build: galileanCannon,
+  },
+  {
+    id: 'billiards',
+    name: 'ビリヤードのブレイクショット',
+    category: '衝突・たくさんの玉',
+    description: '三角形に並んだ15個の玉へ手玉を撃ち込みます。1つの運動量が全体へ散らばっていきます (真上から見た図)。',
+    build: billiards,
+  },
+  {
+    id: 'brownian',
+    name: 'ブラウン運動',
+    category: '衝突・たくさんの玉',
+    description: '飛び回る小さな粒子にぶつかられて、大きな粒子がふらふらと動きます。原子の存在を示した有名な現象です。',
+    build: brownian,
+  },
+  {
+    id: 'galton-board',
+    name: 'ゴルトンボード (確率の山)',
+    category: '衝突・たくさんの玉',
+    description: '釘に当たるたびに左右へ分かれて落ちる30個の玉。中央付近が高い、釣り鐘形の分布に近づきます。',
+    camera: { x: 0, y: 0.1, pixelsPerMeter: 125 },
+    build: galtonBoard,
+  },
+  {
+    id: 'bingo-machine',
+    name: 'ビンゴマシン',
+    category: '衝突・たくさんの玉',
+    description: '丸いドラムの中で、回転する羽根が18個の玉を押し上げます。勢いのついた玉は遠心力で壁に張りつき、頂上でも落ちません。',
+    build: bingoMachine,
+  },
+  {
+    id: 'dominoes',
+    name: 'ドミノ倒し',
+    category: '剛体・積み木',
+    description: 'ボールの一押しが、12枚のドミノを端から端まで順番に倒していきます。',
+    build: dominoes,
+  },
+  {
+    id: 'wrecking-ball',
+    name: '鉄球クレーンと積み木',
+    category: '剛体・積み木',
+    description: 'ロープにつながれた重い鉄球が、ピラミッド状に積んだ箱を突き崩します。',
+    build: wreckingBall,
+  },
+  {
+    id: 'catapult',
+    name: 'シーソー投石機',
+    category: '剛体・積み木',
+    description: 'シーソーの片側に重い箱を落とすと、反対側の小さな箱が勢いよく打ち上がります。',
+    camera: { x: 0, y: 0.6, pixelsPerMeter: 110 },
+    build: catapult,
+  },
+  {
+    id: 'rolling-race',
+    name: '滑る箱と転がる円盤の競走',
+    category: '剛体・積み木',
+    description: '同じ傾きの坂でも、転がる円盤は回転にもエネルギーを使うため、摩擦なしで滑る箱より遅くなります。',
+    build: rollingRace,
+  },
+  {
+    id: 'jansen-legs',
+    name: 'テオ・ヤンセン機構 (歩く脚)',
+    category: '機械・からくり',
+    description: '風で歩く巨大アート「ストランドビースト」の脚。クランクの回転だけで、足先が歩くような軌跡を描きます。',
+    build: jansenLegs,
+  },
+  {
+    id: 'peaucellier',
+    name: 'ポースリエの直線機構',
+    category: '機械・からくり',
+    description: '棒と関節だけで、円運動 (黄) を完全な直線運動 (ピンク) に変えるからくり。1864年に発明されました。',
+    build: peaucellier,
+  },
+];
