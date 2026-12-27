@@ -1,0 +1,1391 @@
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { getParticlePhysicalRadius } from '../engine/collision';
+import {
+  CURVE_KIND_META,
+  createDefaultCurveSpec,
+  generateCurvePoints,
+  type FamousCurveKind,
+} from '../engine/curveUtils';
+import { getWorldVertices } from '../engine/rigidBodyUtils';
+import { stepPhysics } from '../engine/solver';
+import type {
+  BodyShape,
+  CurveMode,
+  HingeJoint,
+  Particle,
+  Pulley,
+  RigidBody,
+  Thruster,
+  TorsionSpring,
+  Vec2,
+  WallCurve,
+  WorldState,
+} from '../engine/types';
+import {
+  drawWorld,
+  screenToWorld,
+  worldToScreen,
+  type Camera,
+} from '../renderer/drawWorld';
+import { getToolMeta, type ToolType } from './tools';
+
+export type Selection =
+  | { kind: 'particle'; id: string }
+  | { kind: 'body'; id: string }
+  | { kind: 'wall'; id: string }
+  | { kind: 'curve'; id: string }
+  | { kind: 'pulley'; id: string }
+  | { kind: 'torsion'; id: string }
+  | { kind: 'hinge'; id: string }
+  | { kind: 'thruster'; id: string }
+  | null;
+
+interface CanvasViewProps {
+  worldRef: MutableRefObject<WorldState>;
+  cameraRef: MutableRefObject<Camera>;
+  isPlaying: boolean;
+  activeTool: ToolType;
+  selection: Selection;
+  onSelect: (sel: Selection) => void;
+  renderFlags: {
+    showGrid: boolean;
+    showTrails: boolean;
+    showVectors: boolean;
+    showLabels: boolean;
+  };
+  onWorldMutated: () => void;
+}
+
+const PALETTE = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#fb7185'];
+
+function distPointToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function isPointInPolygon(px: number, py: number, verts: Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+    const xi = verts[i].x;
+    const yi = verts[i].y;
+    const xj = verts[j].x;
+    const yj = verts[j].y;
+    const intersect =
+      yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function isBodyTool(
+  tool: ToolType
+): tool is 'body-circle' | 'body-rect' | 'body-right-triangle' | 'body-equilateral-triangle' {
+  return (
+    tool === 'body-circle' ||
+    tool === 'body-rect' ||
+    tool === 'body-right-triangle' ||
+    tool === 'body-equilateral-triangle'
+  );
+}
+
+export function CanvasView({
+  worldRef,
+  cameraRef,
+  isPlaying,
+  activeTool,
+  selection,
+  onSelect,
+  renderFlags,
+  onWorldMutated,
+}: CanvasViewProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sizeRef = useRef({ width: 800, height: 600 });
+
+  const hoveredParticleIdRef = useRef<string | null>(null);
+  const hoveredBodyIdRef = useRef<string | null>(null);
+  const hoverWorldRef = useRef<Vec2 | null>(null);
+
+  const draggingParticleRef = useRef<{
+    id: string;
+    wasFixed: boolean;
+    lastWorld: Vec2;
+    vx: number;
+    vy: number;
+  } | null>(null);
+
+  const draggingBodyRef = useRef<{
+    id: string;
+    mode: 'move' | 'rotate';
+    wasMotionType: RigidBody['motionType'];
+    offsetWorld: Vec2;
+    lastWorld: Vec2;
+    vx: number;
+    vy: number;
+    prevPointerAngle: number;
+  } | null>(null);
+
+  const panningRef = useRef<{ startScreen: Vec2; startCam: Vec2 } | null>(null);
+  const connectingRef = useRef<{
+    startId: string;
+    type: 'spring' | 'rod' | 'rope';
+    currentWorld: Vec2;
+  } | null>(null);
+
+  const chainStepRef = useRef<{
+    type: 'pulley' | 'torsion';
+    ids: string[];
+    currentWorld: Vec2;
+  } | null>(null);
+
+  const hingeConnectingRef = useRef<{
+    bodyAId: string;
+    localAnchorA: Vec2;
+    startWorld: Vec2;
+    currentWorld: Vec2;
+  } | null>(null);
+
+  const thrusterConnectingRef = useRef<{
+    targetKind: 'particle' | 'body';
+    targetId: string;
+    localOffset: Vec2;
+    bodyAngle: number;
+    startWorld: Vec2;
+    currentWorld: Vec2;
+  } | null>(null);
+
+  const wallDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
+
+  const [cursorClass, setCursorClass] = useState('cursor-crosshair');
+  const [chainCount, setChainCount] = useState(0);
+  const [manualThrusterHold, setManualThrusterHold] = useState(false);
+  const [curveKind, setCurveKind] = useState<FamousCurveKind>('cycloid');
+  const [curveMode, setCurveMode] = useState<CurveMode>('ramp');
+
+  const latestRef = useRef({
+    isPlaying,
+    activeTool,
+    selection,
+    renderFlags,
+    curveKind,
+    curveMode,
+  });
+  latestRef.current = {
+    isPlaying,
+    activeTool,
+    selection,
+    renderFlags,
+    curveKind,
+    curveMode,
+  };
+
+  useEffect(() => {
+    chainStepRef.current = null;
+    hingeConnectingRef.current = null;
+    thrusterConnectingRef.current = null;
+    setChainCount(0);
+
+    if (activeTool === 'select') setCursorClass('cursor-grab');
+    else if (activeTool === 'delete') setCursorClass('cursor-not-allowed');
+    else setCursorClass('cursor-crosshair');
+  }, [activeTool]);
+
+  useEffect(() => {
+    const setManualActive = (active: boolean) => {
+      let changed = false;
+      for (const th of worldRef.current.thrusters) {
+        if (th.mode === 'manual' && th.manualActive !== active) {
+          th.manualActive = active;
+          changed = true;
+        }
+      }
+      if (changed) {
+        setManualThrusterHold(active);
+        onWorldMutated();
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.code === 'KeyT' &&
+        !e.repeat &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLSelectElement)
+      ) {
+        setManualActive(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyT') {
+        setManualActive(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [worldRef, onWorldMutated]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+
+    const updateSize = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      sizeRef.current = { width: rect.width, height: rect.height };
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    };
+
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(container);
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const loop = (now: number) => {
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      const world = worldRef.current;
+      const {
+        isPlaying: playing,
+        activeTool: tool,
+        selection: sel,
+        renderFlags: flags,
+        curveKind: cKind,
+        curveMode: cMode,
+      } = latestRef.current;
+
+      if (playing) {
+        stepPhysics(world, dt);
+
+        const dragP = draggingParticleRef.current;
+        if (dragP) {
+          const p = world.particles.find((pt) => pt.id === dragP.id);
+          if (p) {
+            p.x = dragP.lastWorld.x;
+            p.y = dragP.lastWorld.y;
+            p.vx = 0;
+            p.vy = 0;
+          }
+        }
+
+        const dragB = draggingBodyRef.current;
+        if (dragB && dragB.mode === 'move') {
+          const b = world.bodies.find((bd) => bd.id === dragB.id);
+          if (b) {
+            b.x = dragB.lastWorld.x + dragB.offsetWorld.x;
+            b.y = dragB.lastWorld.y + dragB.offsetWorld.y;
+            b.vx = 0;
+            b.vy = 0;
+            b.omega = 0;
+          }
+        }
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const dpr = window.devicePixelRatio || 1;
+        const { width, height } = sizeRef.current;
+
+        let previewType:
+          | 'spring'
+          | 'rod'
+          | 'rope'
+          | 'wall'
+          | 'curve'
+          | 'pulley'
+          | 'torsion'
+          | 'hinge'
+          | 'thruster'
+          | null = null;
+        let previewStartWorld: Vec2 | null = null;
+        let previewEndWorld: Vec2 | null = null;
+        let previewCurvePoints: Vec2[] = [];
+        let previewChainPoints: Vec2[] = [];
+
+        if (connectingRef.current) {
+          previewType = connectingRef.current.type;
+          previewEndWorld = connectingRef.current.currentWorld;
+        } else if (chainStepRef.current) {
+          previewType = chainStepRef.current.type;
+          previewEndWorld = chainStepRef.current.currentWorld;
+          previewChainPoints = chainStepRef.current.ids
+            .map((id) => world.particles.find((p) => p.id === id))
+            .filter((p): p is Particle => p !== undefined)
+            .map((p) => ({ x: p.x, y: p.y }));
+        } else if (hingeConnectingRef.current) {
+          previewType = 'hinge';
+          previewStartWorld = hingeConnectingRef.current.startWorld;
+          previewEndWorld = hingeConnectingRef.current.currentWorld;
+        } else if (thrusterConnectingRef.current) {
+          previewType = 'thruster';
+          previewStartWorld = thrusterConnectingRef.current.startWorld;
+          previewEndWorld = thrusterConnectingRef.current.currentWorld;
+        } else if (wallDrawingRef.current) {
+          previewType = 'wall';
+          previewStartWorld = wallDrawingRef.current.start;
+          previewEndWorld = wallDrawingRef.current.end;
+        } else if (tool === 'curve' && hoverWorldRef.current) {
+          previewType = 'curve';
+          previewCurvePoints = generateCurvePoints(
+            createDefaultCurveSpec(cKind, hoverWorldRef.current.x, hoverWorldRef.current.y)
+          );
+        }
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        drawWorld(ctx, world, cameraRef.current, width, height, {
+          ...flags,
+          selectedParticleId: sel?.kind === 'particle' ? sel.id : null,
+          selectedBodyId: sel?.kind === 'body' ? sel.id : null,
+          selectedWallId: sel?.kind === 'wall' ? sel.id : null,
+          selectedCurveId: sel?.kind === 'curve' ? sel.id : null,
+          selectedPulleyId: sel?.kind === 'pulley' ? sel.id : null,
+          selectedTorsionId: sel?.kind === 'torsion' ? sel.id : null,
+          selectedHingeId: sel?.kind === 'hinge' ? sel.id : null,
+          selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
+          hoveredParticleId: hoveredParticleIdRef.current,
+          hoveredBodyId: hoveredBodyIdRef.current,
+          connectStartId: connectingRef.current?.startId ?? null,
+          previewStartWorld,
+          previewEndWorld,
+          previewCurvePoints,
+          previewCurveMode: cMode,
+          previewChainPoints,
+          previewType,
+        });
+        ctx.restore();
+      }
+
+      rafId = requestAnimationFrame(loop);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [worldRef, cameraRef]);
+
+  const getLocalScreen = (e: React.PointerEvent<HTMLCanvasElement>): Vec2 => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  };
+
+  const hitTestParticle = (sx: number, sy: number): Particle | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const particles = worldRef.current.particles;
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      const sp = worldToScreen(p.x, p.y, cam, width, height);
+      const physRadiusPx = getParticlePhysicalRadius(p) * cam.pixelsPerMeter;
+      const hitRadius = Math.max(p.radius, physRadiusPx) + 10;
+      if (Math.hypot(sx - sp.x, sy - sp.y) <= hitRadius) {
+        return p;
+      }
+    }
+    return null;
+  };
+
+  const hitTestBody = (wx: number, wy: number): RigidBody | null => {
+    const cam = cameraRef.current;
+    const margin = 8 / cam.pixelsPerMeter;
+    const bodies = worldRef.current.bodies;
+    for (let i = bodies.length - 1; i >= 0; i--) {
+      const b = bodies[i];
+      if (b.shape.kind === 'circle') {
+        if (Math.hypot(wx - b.x, wy - b.y) <= b.shape.radius + margin) {
+          return b;
+        }
+      } else {
+        const verts = getWorldVertices(b);
+        if (isPointInPolygon(wx, wy, verts)) {
+          return b;
+        }
+        for (let j = 0; j < verts.length; j++) {
+          const v1 = verts[j];
+          const v2 = verts[(j + 1) % verts.length];
+          if (distPointToSegment(wx, wy, v1.x, v1.y, v2.x, v2.y) <= margin) {
+            return b;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const hitTestHingeId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    for (let i = world.hinges.length - 1; i >= 0; i--) {
+      const h = world.hinges[i];
+      const bA = world.bodies.find((b) => b.id === h.bodyAId);
+      if (!bA) continue;
+      const cosA = Math.cos(bA.angle);
+      const sinA = Math.sin(bA.angle);
+      const wx = bA.x + h.localAnchorA.x * cosA - h.localAnchorA.y * sinA;
+      const wy = bA.y + h.localAnchorA.x * sinA + h.localAnchorA.y * cosA;
+      const sp = worldToScreen(wx, wy, cam, width, height);
+      if (Math.hypot(sx - sp.x, sy - sp.y) <= 13) return h.id;
+    }
+    return null;
+  };
+
+  const hitTestThrusterId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    for (let i = world.thrusters.length - 1; i >= 0; i--) {
+      const th = world.thrusters[i];
+      let wx = 0;
+      let wy = 0;
+      if (th.targetKind === 'particle') {
+        const p = world.particles.find((pt) => pt.id === th.targetId);
+        if (!p) continue;
+        wx = p.x;
+        wy = p.y;
+      } else {
+        const b = world.bodies.find((bd) => bd.id === th.targetId);
+        if (!b) continue;
+        const cosA = Math.cos(b.angle);
+        const sinA = Math.sin(b.angle);
+        wx = b.x + th.localOffset.x * cosA - th.localOffset.y * sinA;
+        wy = b.y + th.localOffset.x * sinA + th.localOffset.y * cosA;
+      }
+      const sp = worldToScreen(wx, wy, cam, width, height);
+      if (Math.hypot(sx - sp.x, sy - sp.y) <= 14) return th.id;
+    }
+    return null;
+  };
+
+  const hitTestPulleyId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    const pMap = new Map(world.particles.map((p) => [p.id, p]));
+    for (let i = world.pulleys.length - 1; i >= 0; i--) {
+      const pl = world.pulleys[i];
+      const p = pMap.get(pl.pulleyId);
+      const a = pMap.get(pl.aId);
+      const b = pMap.get(pl.bId);
+      if (!p || !a || !b) continue;
+      const sp = worldToScreen(p.x, p.y, cam, width, height);
+      const sa = worldToScreen(a.x, a.y, cam, width, height);
+      const sb = worldToScreen(b.x, b.y, cam, width, height);
+      if (
+        Math.hypot(sx - sp.x, sy - sp.y) <= 16 ||
+        distPointToSegment(sx, sy, sa.x, sa.y, sp.x, sp.y) <= 9 ||
+        distPointToSegment(sx, sy, sp.x, sp.y, sb.x, sb.y) <= 9
+      ) {
+        return pl.id;
+      }
+    }
+    return null;
+  };
+
+  const hitTestTorsionId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    const pMap = new Map(world.particles.map((p) => [p.id, p]));
+    for (let i = world.torsionSprings.length - 1; i >= 0; i--) {
+      const ts = world.torsionSprings[i];
+      const c = pMap.get(ts.centerId);
+      if (!c) continue;
+      const sc = worldToScreen(c.x, c.y, cam, width, height);
+      if (Math.hypot(sx - sc.x, sy - sc.y) <= 26) return ts.id;
+    }
+    return null;
+  };
+
+  const hitTestWallId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const walls = worldRef.current.walls;
+    for (let i = walls.length - 1; i >= 0; i--) {
+      const w = walls[i];
+      const s1 = worldToScreen(w.x1, w.y1, cam, width, height);
+      const s2 = worldToScreen(w.x2, w.y2, cam, width, height);
+      if (distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 10) {
+        return w.id;
+      }
+    }
+    return null;
+  };
+
+  const hitTestCurveId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const curves = worldRef.current.curves;
+    for (let i = curves.length - 1; i >= 0; i--) {
+      const c = curves[i];
+      for (let j = 0; j < c.points.length - 1; j++) {
+        const s1 = worldToScreen(c.points[j].x, c.points[j].y, cam, width, height);
+        const s2 = worldToScreen(c.points[j + 1].x, c.points[j + 1].y, cam, width, height);
+        if (distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 12) {
+          return c.id;
+        }
+      }
+    }
+    return null;
+  };
+
+  const hitTestLinkAndDelete = (sx: number, sy: number): boolean => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    const pMap = new Map(world.particles.map((p) => [p.id, p]));
+
+    const checkPair = (aId: string, bId: string): boolean => {
+      const a = pMap.get(aId);
+      const b = pMap.get(bId);
+      if (!a || !b) return false;
+      const s1 = worldToScreen(a.x, a.y, cam, width, height);
+      const s2 = worldToScreen(b.x, b.y, cam, width, height);
+      return distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 10;
+    };
+
+    const springIdx = world.springs.findIndex((s) => checkPair(s.aId, s.bId));
+    if (springIdx !== -1) {
+      world.springs.splice(springIdx, 1);
+      return true;
+    }
+    const rodIdx = world.rods.findIndex((r) => checkPair(r.aId, r.bId));
+    if (rodIdx !== -1) {
+      world.rods.splice(rodIdx, 1);
+      return true;
+    }
+    const ropeIdx = world.ropes.findIndex((rp) => checkPair(rp.aId, rp.bId));
+    if (ropeIdx !== -1) {
+      world.ropes.splice(ropeIdx, 1);
+      return true;
+    }
+    const hitPulleyId = hitTestPulleyId(sx, sy);
+    if (hitPulleyId) {
+      world.pulleys = world.pulleys.filter((pl) => pl.id !== hitPulleyId);
+      if (selection?.kind === 'pulley' && selection.id === hitPulleyId) onSelect(null);
+      return true;
+    }
+    const hitTorsionId = hitTestTorsionId(sx, sy);
+    if (hitTorsionId) {
+      world.torsionSprings = world.torsionSprings.filter((ts) => ts.id !== hitTorsionId);
+      if (selection?.kind === 'torsion' && selection.id === hitTorsionId) onSelect(null);
+      return true;
+    }
+    return false;
+  };
+
+  const nextParticleLabel = (): string => {
+    let maxNum = 0;
+    for (const p of worldRef.current.particles) {
+      const n = Number(p.label);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+    return String(maxNum + 1);
+  };
+
+  const nextBodyLabel = (): string => {
+    let maxNum = 0;
+    for (const b of worldRef.current.bodies) {
+      const m = /^(?:B)?(\d+)$/.exec(b.label);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      }
+    }
+    return String(maxNum + 1);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const screen = getLocalScreen(e);
+    const { width, height } = sizeRef.current;
+    const worldPos = screenToWorld(screen.x, screen.y, cameraRef.current, width, height);
+    const hitP = hitTestParticle(screen.x, screen.y);
+    const hitB = hitP ? null : hitTestBody(worldPos.x, worldPos.y);
+    const world = worldRef.current;
+
+    if (activeTool === 'particle' || activeTool === 'fixed') {
+      if (hitP) {
+        onSelect({ kind: 'particle', id: hitP.id });
+        return;
+      }
+      const isFixed = activeTool === 'fixed';
+      const newP: Particle = {
+        id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        label: nextParticleLabel(),
+        x: worldPos.x,
+        y: worldPos.y,
+        vx: 0,
+        vy: 0,
+        mass: 1.0,
+        isFixed,
+        color: isFixed ? '#94a3b8' : PALETTE[world.particles.length % PALETTE.length],
+        radius: isFixed ? 6 : 10,
+        trail: [],
+      };
+      world.particles.push(newP);
+      onSelect({ kind: 'particle', id: newP.id });
+      onWorldMutated();
+      return;
+    }
+
+    if (isBodyTool(activeTool)) {
+      if (hitB) {
+        onSelect({ kind: 'body', id: hitB.id });
+        return;
+      }
+      let shape: BodyShape;
+      if (activeTool === 'body-circle') {
+        shape = { kind: 'circle', radius: 0.25 };
+      } else if (activeTool === 'body-rect') {
+        shape = { kind: 'rect', width: 0.8, height: 0.35 };
+      } else if (activeTool === 'body-right-triangle') {
+        shape = { kind: 'right-triangle', width: 0.9, height: 0.55 };
+      } else {
+        shape = { kind: 'equilateral-triangle', size: 0.6 };
+      }
+
+      const newBody: RigidBody = {
+        id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        label: nextBodyLabel(),
+        shape,
+        motionType: 'dynamic',
+        x: worldPos.x,
+        y: worldPos.y,
+        angle: 0,
+        vx: 0,
+        vy: 0,
+        omega: 0,
+        mass: 2.0,
+        restitution: 0.3,
+        friction: 0.2,
+        color: PALETTE[(world.particles.length + world.bodies.length) % PALETTE.length],
+        kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 0 },
+        trail: [],
+      };
+      world.bodies.push(newBody);
+      onSelect({ kind: 'body', id: newBody.id });
+      onWorldMutated();
+      return;
+    }
+
+    // 有名曲線台・レール配置（ワンクリック生成）
+    if (activeTool === 'curve') {
+      const spec = createDefaultCurveSpec(curveKind, worldPos.x, worldPos.y);
+      const id = `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const newCurve: WallCurve = {
+        id,
+        mode: curveMode,
+        spec,
+        points: generateCurvePoints(spec),
+        restitution: curveMode === 'rail' ? 0 : 0.2,
+        friction: 0,
+        color: curveMode === 'rail' ? '#f472b6' : '#38bdf8',
+      };
+      world.curves.push(newCurve);
+      onSelect({ kind: 'curve', id });
+      onWorldMutated();
+      return;
+    }
+
+    if (activeTool === 'pulley' || activeTool === 'torsion') {
+      if (!hitP) {
+        chainStepRef.current = null;
+        setChainCount(0);
+        return;
+      }
+      const cur = chainStepRef.current;
+      if (!cur || cur.type !== activeTool) {
+        chainStepRef.current = { type: activeTool, ids: [hitP.id], currentWorld: worldPos };
+        setChainCount(1);
+        return;
+      }
+      if (cur.ids.includes(hitP.id)) return;
+
+      const nextIds = [...cur.ids, hitP.id];
+      if (nextIds.length < 3) {
+        cur.ids = nextIds;
+        cur.currentWorld = worldPos;
+        setChainCount(nextIds.length);
+        return;
+      }
+
+      const [id1, id2, id3] = nextIds;
+      const p1 = world.particles.find((pt) => pt.id === id1);
+      const p2 = world.particles.find((pt) => pt.id === id2);
+      const p3 = world.particles.find((pt) => pt.id === id3);
+      chainStepRef.current = null;
+      setChainCount(0);
+
+      if (p1 && p2 && p3) {
+        const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        if (activeTool === 'pulley') {
+          const totalLen = Math.max(
+            0.2,
+            Math.hypot(p1.x - p2.x, p1.y - p2.y) + Math.hypot(p3.x - p2.x, p3.y - p2.y)
+          );
+          const newPl: Pulley = {
+            id: `pl_${uid}`,
+            aId: p1.id,
+            pulleyId: p2.id,
+            bId: p3.id,
+            length: totalLen,
+          };
+          world.pulleys.push(newPl);
+          onSelect({ kind: 'pulley', id: newPl.id });
+        } else {
+          const ux = p1.x - p2.x;
+          const uy = p1.y - p2.y;
+          const vx = p3.x - p2.x;
+          const vy = p3.y - p2.y;
+          const restAngle = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+          const newTs: TorsionSpring = {
+            id: `ts_${uid}`,
+            aId: p1.id,
+            centerId: p2.id,
+            bId: p3.id,
+            k: 8,
+            damping: 0.2,
+            restAngle,
+          };
+          world.torsionSprings.push(newTs);
+          onSelect({ kind: 'torsion', id: newTs.id });
+        }
+        onWorldMutated();
+      }
+      return;
+    }
+
+    if (activeTool === 'hinge') {
+      if (hitB) {
+        const dx = worldPos.x - hitB.x;
+        const dy = worldPos.y - hitB.y;
+        const cos = Math.cos(hitB.angle);
+        const sin = Math.sin(hitB.angle);
+        hingeConnectingRef.current = {
+          bodyAId: hitB.id,
+          localAnchorA: { x: dx * cos + dy * sin, y: -dx * sin + dy * cos },
+          startWorld: worldPos,
+          currentWorld: worldPos,
+        };
+        onSelect({ kind: 'body', id: hitB.id });
+      }
+      return;
+    }
+
+    if (activeTool === 'thruster') {
+      if (hitP) {
+        thrusterConnectingRef.current = {
+          targetKind: 'particle',
+          targetId: hitP.id,
+          localOffset: { x: 0, y: 0 },
+          bodyAngle: 0,
+          startWorld: { x: hitP.x, y: hitP.y },
+          currentWorld: worldPos,
+        };
+      } else if (hitB) {
+        const dx = worldPos.x - hitB.x;
+        const dy = worldPos.y - hitB.y;
+        const cos = Math.cos(hitB.angle);
+        const sin = Math.sin(hitB.angle);
+        thrusterConnectingRef.current = {
+          targetKind: 'body',
+          targetId: hitB.id,
+          localOffset: { x: dx * cos + dy * sin, y: -dx * sin + dy * cos },
+          bodyAngle: hitB.angle,
+          startWorld: worldPos,
+          currentWorld: worldPos,
+        };
+      }
+      return;
+    }
+
+    if (activeTool === 'delete') {
+      const hitHinge = hitTestHingeId(screen.x, screen.y);
+      if (hitHinge) {
+        world.hinges = world.hinges.filter((h) => h.id !== hitHinge);
+        if (selection?.kind === 'hinge' && selection.id === hitHinge) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      const hitThruster = hitTestThrusterId(screen.x, screen.y);
+      if (hitThruster) {
+        world.thrusters = world.thrusters.filter((th) => th.id !== hitThruster);
+        if (selection?.kind === 'thruster' && selection.id === hitThruster) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      if (hitP) {
+        world.particles = world.particles.filter((p) => p.id !== hitP.id);
+        world.springs = world.springs.filter((s) => s.aId !== hitP.id && s.bId !== hitP.id);
+        world.rods = world.rods.filter((r) => r.aId !== hitP.id && r.bId !== hitP.id);
+        world.ropes = world.ropes.filter((rp) => rp.aId !== hitP.id && rp.bId !== hitP.id);
+        world.pulleys = world.pulleys.filter(
+          (pl) => pl.aId !== hitP.id && pl.bId !== hitP.id && pl.pulleyId !== hitP.id
+        );
+        world.torsionSprings = world.torsionSprings.filter(
+          (ts) => ts.aId !== hitP.id && ts.bId !== hitP.id && ts.centerId !== hitP.id
+        );
+        world.thrusters = world.thrusters.filter(
+          (th) => !(th.targetKind === 'particle' && th.targetId === hitP.id)
+        );
+        if (selection?.kind === 'particle' && selection.id === hitP.id) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      if (hitB) {
+        world.bodies = world.bodies.filter((b) => b.id !== hitB.id);
+        world.hinges = world.hinges.filter(
+          (h) => h.bodyAId !== hitB.id && h.bodyBId !== hitB.id
+        );
+        world.thrusters = world.thrusters.filter(
+          (th) => !(th.targetKind === 'body' && th.targetId === hitB.id)
+        );
+        if (selection?.kind === 'body' && selection.id === hitB.id) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      if (hitTestLinkAndDelete(screen.x, screen.y)) {
+        onWorldMutated();
+        return;
+      }
+      const hitWallId = hitTestWallId(screen.x, screen.y);
+      if (hitWallId) {
+        world.walls = world.walls.filter((w) => w.id !== hitWallId);
+        if (selection?.kind === 'wall' && selection.id === hitWallId) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      const hitCurveId = hitTestCurveId(screen.x, screen.y);
+      if (hitCurveId) {
+        world.curves = world.curves.filter((c) => c.id !== hitCurveId);
+        if (selection?.kind === 'curve' && selection.id === hitCurveId) onSelect(null);
+        onWorldMutated();
+      }
+      return;
+    }
+
+    if (activeTool === 'spring' || activeTool === 'rod' || activeTool === 'rope') {
+      if (hitP) {
+        connectingRef.current = {
+          startId: hitP.id,
+          type: activeTool,
+          currentWorld: worldPos,
+        };
+        onSelect({ kind: 'particle', id: hitP.id });
+      }
+      return;
+    }
+
+    if (activeTool === 'wall') {
+      wallDrawingRef.current = { start: worldPos, end: worldPos };
+      return;
+    }
+
+    const hitHingeId = hitTestHingeId(screen.x, screen.y);
+    if (hitHingeId) {
+      onSelect({ kind: 'hinge', id: hitHingeId });
+      return;
+    }
+
+    const hitThrusterId = hitTestThrusterId(screen.x, screen.y);
+    if (hitThrusterId) {
+      onSelect({ kind: 'thruster', id: hitThrusterId });
+      return;
+    }
+
+    if (hitP) {
+      onSelect({ kind: 'particle', id: hitP.id });
+      draggingParticleRef.current = {
+        id: hitP.id,
+        wasFixed: hitP.isFixed,
+        lastWorld: worldPos,
+        vx: 0,
+        vy: 0,
+      };
+      if (isPlaying) hitP.isFixed = true;
+      return;
+    }
+
+    if (hitB) {
+      onSelect({ kind: 'body', id: hitB.id });
+      const wantsRotate = !isPlaying && (e.shiftKey || e.button === 2);
+      draggingBodyRef.current = {
+        id: hitB.id,
+        mode: wantsRotate ? 'rotate' : 'move',
+        wasMotionType: hitB.motionType,
+        offsetWorld: { x: hitB.x - worldPos.x, y: hitB.y - worldPos.y },
+        lastWorld: worldPos,
+        vx: 0,
+        vy: 0,
+        prevPointerAngle: Math.atan2(worldPos.y - hitB.y, worldPos.x - hitB.x),
+      };
+      if (isPlaying && hitB.motionType === 'dynamic') {
+        hitB.motionType = 'static';
+      }
+      return;
+    }
+
+    const hitPulleyId = hitTestPulleyId(screen.x, screen.y);
+    if (hitPulleyId) {
+      onSelect({ kind: 'pulley', id: hitPulleyId });
+      return;
+    }
+
+    const hitTorsionId = hitTestTorsionId(screen.x, screen.y);
+    if (hitTorsionId) {
+      onSelect({ kind: 'torsion', id: hitTorsionId });
+      return;
+    }
+
+    const hitWallId = hitTestWallId(screen.x, screen.y);
+    if (hitWallId) {
+      onSelect({ kind: 'wall', id: hitWallId });
+      return;
+    }
+
+    const hitCurveId = hitTestCurveId(screen.x, screen.y);
+    if (hitCurveId) {
+      onSelect({ kind: 'curve', id: hitCurveId });
+      return;
+    }
+
+    onSelect(null);
+    panningRef.current = {
+      startScreen: screen,
+      startCam: { x: cameraRef.current.x, y: cameraRef.current.y },
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const screen = getLocalScreen(e);
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const worldPos = screenToWorld(screen.x, screen.y, cam, width, height);
+
+    hoverWorldRef.current = worldPos;
+
+    const hitP = hitTestParticle(screen.x, screen.y);
+    const hitB = hitP ? null : hitTestBody(worldPos.x, worldPos.y);
+    hoveredParticleIdRef.current = hitP ? hitP.id : null;
+    hoveredBodyIdRef.current = hitB ? hitB.id : null;
+
+    if (connectingRef.current) {
+      connectingRef.current.currentWorld = worldPos;
+      return;
+    }
+
+    if (chainStepRef.current) {
+      chainStepRef.current.currentWorld = worldPos;
+      return;
+    }
+
+    if (hingeConnectingRef.current) {
+      hingeConnectingRef.current.currentWorld = worldPos;
+      return;
+    }
+
+    if (thrusterConnectingRef.current) {
+      thrusterConnectingRef.current.currentWorld = worldPos;
+      return;
+    }
+
+    if (wallDrawingRef.current) {
+      wallDrawingRef.current.end = worldPos;
+      return;
+    }
+
+    if (panningRef.current) {
+      const dxPx = screen.x - panningRef.current.startScreen.x;
+      const dyPx = screen.y - panningRef.current.startScreen.y;
+      cam.x = panningRef.current.startCam.x - dxPx / cam.pixelsPerMeter;
+      cam.y = panningRef.current.startCam.y + dyPx / cam.pixelsPerMeter;
+      return;
+    }
+
+    const dragP = draggingParticleRef.current;
+    if (dragP) {
+      const world = worldRef.current;
+      const p = world.particles.find((pt) => pt.id === dragP.id);
+      if (!p) return;
+
+      dragP.vx = (worldPos.x - dragP.lastWorld.x) * 45;
+      dragP.vy = (worldPos.y - dragP.lastWorld.y) * 45;
+      dragP.lastWorld = worldPos;
+
+      p.x = worldPos.x;
+      p.y = worldPos.y;
+
+      if (!isPlaying) {
+        p.trail = [];
+        const pMap = new Map(world.particles.map((pt) => [pt.id, pt]));
+        for (const r of world.rods) {
+          if (r.aId === p.id || r.bId === p.id) {
+            const a = pMap.get(r.aId);
+            const b = pMap.get(r.bId);
+            if (a && b) r.length = Math.max(0.05, Math.hypot(b.x - a.x, b.y - a.y));
+          }
+        }
+        for (const rp of world.ropes) {
+          if (rp.aId === p.id || rp.bId === p.id) {
+            const a = pMap.get(rp.aId);
+            const b = pMap.get(rp.bId);
+            if (a && b) {
+              const dist = Math.hypot(b.x - a.x, b.y - a.y);
+              if (dist > rp.length) rp.length = dist;
+            }
+          }
+        }
+        onWorldMutated();
+      }
+      return;
+    }
+
+    const dragB = draggingBodyRef.current;
+    if (dragB) {
+      const world = worldRef.current;
+      const b = world.bodies.find((bd) => bd.id === dragB.id);
+      if (!b) return;
+
+      if (dragB.mode === 'rotate') {
+        const curAngle = Math.atan2(worldPos.y - b.y, worldPos.x - b.x);
+        const delta = curAngle - dragB.prevPointerAngle;
+        const normalizedDelta = Math.atan2(Math.sin(delta), Math.cos(delta));
+        b.angle += normalizedDelta;
+        dragB.prevPointerAngle = curAngle;
+        b.trail = [];
+        onWorldMutated();
+      } else {
+        dragB.vx = (worldPos.x - dragB.lastWorld.x) * 45;
+        dragB.vy = (worldPos.y - dragB.lastWorld.y) * 45;
+        dragB.lastWorld = worldPos;
+
+        b.x = worldPos.x + dragB.offsetWorld.x;
+        b.y = worldPos.y + dragB.offsetWorld.y;
+
+        if (!isPlaying) {
+          b.trail = [];
+          onWorldMutated();
+        }
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const screen = getLocalScreen(e);
+    const { width, height } = sizeRef.current;
+    const worldPos = screenToWorld(screen.x, screen.y, cameraRef.current, width, height);
+    const world = worldRef.current;
+
+    if (connectingRef.current) {
+      const hitP = hitTestParticle(screen.x, screen.y);
+      const { startId, type } = connectingRef.current;
+      connectingRef.current = null;
+
+      if (hitP && hitP.id !== startId) {
+        const a = world.particles.find((p) => p.id === startId);
+        const b = hitP;
+        if (a) {
+          const dist = Math.max(0.1, Math.hypot(b.x - a.x, b.y - a.y));
+          const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          if (type === 'spring') {
+            world.springs.push({
+              id: `s_${uid}`,
+              aId: a.id,
+              bId: b.id,
+              k: 25,
+              damping: 0.1,
+              restLength: dist,
+            });
+          } else if (type === 'rod') {
+            world.rods.push({ id: `r_${uid}`, aId: a.id, bId: b.id, length: dist });
+          } else {
+            world.ropes.push({ id: `rp_${uid}`, aId: a.id, bId: b.id, length: dist });
+          }
+          onWorldMutated();
+        }
+      }
+    }
+
+    if (hingeConnectingRef.current) {
+      const { bodyAId, localAnchorA, startWorld } = hingeConnectingRef.current;
+      hingeConnectingRef.current = null;
+      const bodyA = world.bodies.find((b) => b.id === bodyAId);
+      if (bodyA) {
+        const endHitB = hitTestBody(worldPos.x, worldPos.y);
+        const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        let newHinge: HingeJoint;
+
+        if (endHitB && endHitB.id !== bodyAId) {
+          const dx = worldPos.x - endHitB.x;
+          const dy = worldPos.y - endHitB.y;
+          const cos = Math.cos(endHitB.angle);
+          const sin = Math.sin(endHitB.angle);
+          newHinge = {
+            id: `h_${uid}`,
+            bodyAId,
+            bodyBId: endHitB.id,
+            localAnchorA,
+            localAnchorB: { x: dx * cos + dy * sin, y: -dx * sin + dy * cos },
+            motorEnabled: false,
+            motorSpeed: 2.0,
+            maxMotorTorque: 20,
+            springEnabled: false,
+            springK: 8,
+            springDamping: 0.2,
+            restAngle: endHitB.angle - bodyA.angle,
+          };
+        } else {
+          newHinge = {
+            id: `h_${uid}`,
+            bodyAId,
+            bodyBId: null,
+            localAnchorA,
+            localAnchorB: { x: startWorld.x, y: startWorld.y },
+            motorEnabled: false,
+            motorSpeed: 2.0,
+            maxMotorTorque: 20,
+            springEnabled: false,
+            springK: 8,
+            springDamping: 0.2,
+            restAngle: bodyA.angle,
+          };
+        }
+
+        world.hinges.push(newHinge);
+        onSelect({ kind: 'hinge', id: newHinge.id });
+        onWorldMutated();
+      }
+    }
+
+    if (thrusterConnectingRef.current) {
+      const info = thrusterConnectingRef.current;
+      thrusterConnectingRef.current = null;
+      const dx = worldPos.x - info.startWorld.x;
+      const dy = worldPos.y - info.startWorld.y;
+      const worldDir = Math.hypot(dx, dy) >= 0.06 ? Math.atan2(dy, dx) : Math.PI / 2;
+      const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+      const newTh: Thruster = {
+        id: `th_${uid}`,
+        targetKind: info.targetKind,
+        targetId: info.targetId,
+        localOffset: info.localOffset,
+        localAngle: info.targetKind === 'body' ? worldDir - info.bodyAngle : worldDir,
+        mode: 'constant',
+        force: 15,
+        oscAmplitude: 8,
+        oscFreq: 1.0,
+        manualActive: false,
+      };
+      world.thrusters.push(newTh);
+      onSelect({ kind: 'thruster', id: newTh.id });
+      onWorldMutated();
+    }
+
+    if (wallDrawingRef.current) {
+      const { start } = wallDrawingRef.current;
+      wallDrawingRef.current = null;
+      if (Math.hypot(worldPos.x - start.x, worldPos.y - start.y) >= 0.08) {
+        const id = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        world.walls.push({
+          id,
+          x1: start.x,
+          y1: start.y,
+          x2: worldPos.x,
+          y2: worldPos.y,
+          restitution: 0.5,
+          friction: 0.05,
+          color: '#94a3b8',
+        });
+        onSelect({ kind: 'wall', id });
+        onWorldMutated();
+      }
+    }
+
+    if (draggingParticleRef.current) {
+      const drag = draggingParticleRef.current;
+      const p = world.particles.find((pt) => pt.id === drag.id);
+      if (p && isPlaying) {
+        p.isFixed = drag.wasFixed;
+        if (!p.isFixed) {
+          p.vx = Math.max(-15, Math.min(15, drag.vx));
+          p.vy = Math.max(-15, Math.min(15, drag.vy));
+        }
+      }
+      draggingParticleRef.current = null;
+      onWorldMutated();
+    }
+
+    if (draggingBodyRef.current) {
+      const drag = draggingBodyRef.current;
+      const b = world.bodies.find((bd) => bd.id === drag.id);
+      if (b && isPlaying && drag.mode === 'move') {
+        b.motionType = drag.wasMotionType;
+        if (b.motionType === 'dynamic') {
+          b.vx = Math.max(-15, Math.min(15, drag.vx));
+          b.vy = Math.max(-15, Math.min(15, drag.vy));
+        }
+      }
+      draggingBodyRef.current = null;
+      onWorldMutated();
+    }
+
+    panningRef.current = null;
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const cam = cameraRef.current;
+    const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
+    cam.pixelsPerMeter = Math.min(600, Math.max(25, cam.pixelsPerMeter * zoomFactor));
+  };
+
+  const hasManualThruster = worldRef.current.thrusters.some((th) => th.mode === 'manual');
+
+  const toggleManualThrusters = (active: boolean) => {
+    for (const th of worldRef.current.thrusters) {
+      if (th.mode === 'manual') th.manualActive = active;
+    }
+    setManualThrusterHold(active);
+    onWorldMutated();
+  };
+
+  const guideText =
+    activeTool === 'pulley'
+      ? chainCount === 0
+        ? '滑車 (1/3): 端点Aの質点をクリック'
+        : chainCount === 1
+        ? '滑車 (2/3): 滑車軸になる質点Pをクリック'
+        : '滑車 (3/3): 端点Bの質点をクリック'
+      : activeTool === 'torsion'
+      ? chainCount === 0
+        ? 'ねじりばね (1/3): 腕Aの質点をクリック'
+        : chainCount === 1
+        ? 'ねじりばね (2/3): 支点(頂点)の質点Cをクリック'
+        : 'ねじりばね (3/3): 腕Bの質点をクリック'
+      : null;
+
+  return (
+    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#08090d]">
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onPointerLeave={() => {
+          hoverWorldRef.current = null;
+        }}
+        onWheel={handleWheel}
+        onContextMenu={(e) => e.preventDefault()}
+        className={`block h-full w-full touch-none ${cursorClass}`}
+      />
+
+      {activeTool === 'curve' && (
+        <div className="absolute top-3 left-1/2 flex -translate-x-1/2 w-max max-w-[calc(100%-1.5rem)] flex-wrap justify-center items-center gap-2 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-1.5 text-xs shadow-xl backdrop-blur-md">
+          <div className="flex items-center gap-1">
+            {CURVE_KIND_META.map((item) => (
+              <button
+                key={item.kind}
+                type="button"
+                onClick={() => setCurveKind(item.kind)}
+                className={`rounded px-2 py-0.5 whitespace-nowrap text-[11px] font-medium transition ${
+                  curveKind === item.kind
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="h-4 w-px bg-white/15" />
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setCurveMode('ramp')}
+              className={`rounded px-2 py-0.5 whitespace-nowrap text-[11px] font-medium transition ${
+                curveMode === 'ramp'
+                  ? 'bg-cyan-400 text-slate-950'
+                  : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              台 (片面)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurveMode('rail')}
+              className={`rounded px-2 py-0.5 whitespace-nowrap text-[11px] font-medium transition ${
+                curveMode === 'rail'
+                  ? 'bg-pink-400 text-slate-950'
+                  : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              レール (拘束)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {guideText && (
+        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-sky-400/40 bg-slate-900/90 px-4 py-1 text-xs font-medium text-sky-300 shadow-lg backdrop-blur-sm">
+          {guideText}
+        </div>
+      )}
+
+      {hasManualThruster && (
+        <div className="absolute right-3 bottom-3 flex items-center gap-2">
+          <button
+            type="button"
+            onPointerDown={() => toggleManualThrusters(true)}
+            onPointerUp={() => toggleManualThrusters(false)}
+            onPointerLeave={() => {
+              if (manualThrusterHold) toggleManualThrusters(false);
+            }}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-lg transition ${
+              manualThrusterHold
+                ? 'border-sky-300 bg-sky-500 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.6)]'
+                : 'border-sky-400/40 bg-slate-900/85 text-sky-300 hover:bg-slate-800'
+            }`}
+          >
+            🚀 手動噴射 (長押し / Tキー)
+          </button>
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] rounded-md border border-white/10 bg-black/60 px-3 py-1.5 backdrop-blur-sm">
+        <div className="text-xs text-slate-200">
+          <span className="mr-2 font-semibold text-sky-300">{getToolMeta(activeTool).label}</span>
+          {getToolMeta(activeTool).hint}
+        </div>
+        <div className="mt-0.5 text-[10px] text-slate-500">
+          ホイール: 拡大/縮小 ｜ Space: 再生/停止 ｜ 空白ドラッグ: 視点移動
+        </div>
+      </div>
+    </div>
+  );
+}
