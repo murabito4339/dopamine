@@ -16,7 +16,7 @@ import type { WorldState } from '../types';
 
 export default definePresets({
   field: '熱・統計',
-  category: '気体の温度と圧力',
+  category: '気体',
   presets: [
     {
       id: 'tidally-locked-climate',

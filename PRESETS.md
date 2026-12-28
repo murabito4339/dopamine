@@ -5,12 +5,12 @@
 
 ## 手順
 
-1. 合う分類が[いまの分類](#いまの分類)にあれば、そのファイルに 1 件書き足す。長くなるものや、合う分類がないものは、`presetGallery/` に新しいファイルを作る。
+1. `presetGallery/` に新しいファイルを作る。近い分類のファイルに 1 件書き足してもよい。
 2. 下の形で書く。`export default definePresets({ … })` が、目次に載る中身になる。
 3. [確認する](#確認)。
 
 ```ts example
-// src/engine/presetGallery/17-pendulum-lengths.ts
+// src/engine/presetGallery/12-pendulum-lengths.ts
 import { COLORS, DEG, definePresets, pin, pt, rodBetween, world } from '../presetKit';
 import type { WorldState } from '../types';
 
@@ -49,7 +49,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | ファイル名 | 英小文字とハイフン。**目次にはファイル名の順に並ぶ**ので、頭に番号を付ける（10 番台が力学、20 番台が電磁気学、30 番台が熱・統計、40 番台が座標系） |
 | `field` | 目次の大見出し。`力学` / `電磁気学` / `熱・統計` / `座標系` のどれか |
-| `category` | 目次の小見出し。[いまの分類](#いまの分類)から選ぶ。同じ名前のファイルは、1 つの見出しにまとまる |
+| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `枝分かれのある回路` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
 | `presets` | プリセットの配列。この順に並ぶ |
 
 `presets` の 1 件ごとに書くもの:
@@ -58,7 +58,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | `id` | 英小文字とハイフン。ほかと重ならないこと（重なると読み飛ばされ、ブラウザのコンソールにエラーが出る） |
 | `name` | 20 字くらいまで。補足は半角の `( )` に入れる |
-| `description` | 1〜3 文。目次には始めの 2 行ほどが出るので、大事なことから書く。**何が起きるか**と**なぜか**を、見て確かめられる言葉で書く。「美しい」などの感想は書かない |
+| `description` | 1〜3 文。**何が起きるか**と**なぜか**を、見て確かめられる言葉で書く。「美しい」などの感想は書かない |
 | `camera` | 省略可。`{ x, y, pixelsPerMeter }`。省略すると `{ x: 0, y: 0.25, pixelsPerMeter: 130 }` |
 | `show` | 省略可。`{ fieldLines: true, equipotentials: true }` で、電気力線・磁力線と等電位線を始めから表示する |
 | `build` | 組み立てる関数 |
@@ -68,31 +68,6 @@ function pendulumLengths(): WorldState {
 - **毎回まったく同じ状態を返す。** 「最初に戻す」は関数を呼び直すだけなので、`Math.random()` や時刻を使うと戻らない。ばらつきが欲しいときは `seededRandom(番号)` を使う。
 - **値は JSON にできるものだけ。** 関数やクラスを入れない。
 - **エンジンの計算は書き換えない。** プリセットのためだけに `solver.ts` などを変えない。
-
-## いまの分類
-
-分類は、使った機能ではなく、**何の現象を見るものか**で選びます。「途中で糸を切る」「枝分かれのある回路を使う」などは、分類の理由にしません。
-
-| `field` | `category` | ファイル |
-|---|---|---|
-| 力学 | `落下・放物運動` | `11-projectiles.ts` |
-| | `坂・レール` | `12-slopes-rails.ts` |
-| | `糸・滑車` | `13-strings-pulleys.ts` |
-| | `衝突` | `14-collisions.ts` |
-| | `剛体・積み木` | `15-rigid-bodies.ts` |
-| | `ばね・波` | `16-springs.ts` |
-| | `振り子・カオス` | `17-pendulums.ts` |
-| | `万有引力・天体` | `18-space.ts` |
-| | `機械・からくり` | `19-machines.ts` |
-| 電磁気学 | `電場・磁場の中の荷電粒子` | `21-charged-particles.ts` |
-| | `電荷・電流が及ぼし合う力` | `22-charges-currents.ts` |
-| | `電磁誘導` | `23-induction.ts` |
-| | `直流回路` | `24-dc-circuits.ts` |
-| | `コンデンサーと過渡現象` | `25-capacitors.ts` |
-| | `交流・電気振動` | `26-ac-circuits.ts` |
-| 熱・統計 | `気体の温度と圧力` | `31-gas.ts`, `32-tidally-locked-climate.ts` |
-| | `速さの分布・ゆらぎ` | `33-distributions.ts` |
-| 座標系 | `回転系・加速系` | `41-frames.ts` |
 
 ## 座標と単位
 
@@ -130,7 +105,7 @@ function pendulumLengths(): WorldState {
 | `distance(a, b)` | 2 点の距離 |
 | `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
 
-定数: `DEG`（度 → rad）、`G0`（9.8）、`PX`（px → m）、`CENTER`（`{ x: 0, y: 0 }`）、`NO_GRAVITY`（重力のない設定）、`CIRCUIT_CAMERA`（枝分かれのある回路の `camera`）。
+定数: `DEG`（度 → rad）、`G0`（9.8）、`PX`（px → m）、`CENTER`（`{ x: 0, y: 0 }`）。
 色は[見た目](#見た目)を参照。
 
 ## 置けるもの
@@ -579,7 +554,7 @@ npm run build   # 型チェックとビルド。エラーが出ないこと
 npm run dev     # 画面で見る。上の目次から名前で探せる
 ```
 
-- [ ] 目次の、思った分類に出ている（閉じている分類は、見出しを押すと開く）
+- [ ] 目次の、思った分類に出ている
 - [ ] 最初の 10 秒ほどで、説明文に書いたことが実際に起きる
 - [ ] 1 分ほど動かしても、物が飛び散ったり、画面の外へ消えたりしない
 - [ ] 「最初に戻す」で、まったく同じ動きになる
@@ -590,7 +565,7 @@ npm run dev     # 画面で見る。上の目次から名前で探せる
 
 ## 新しい分類を作る
 
-ファイルの `category` に新しい名前を書くだけで、目次に見出しが増えます。分類の名前は、ほかの分野も含めて重ならないようにします。[いまの分類](#いまの分類)の表にも足してください。
+ファイルの `category` に新しい名前を書くだけで、目次に見出しが増えます。
 
 分類は、プリセットが 3 つ以上たまる見込みがあるときだけ作ります。
 
@@ -599,13 +574,13 @@ npm run dev     # 画面で見る。上の目次から名前で探せる
 剛体・壁・置き方の計算を含む、ひととおりの例です。
 
 ```ts example
-// src/engine/presetGallery/12-friction.ts
+// src/engine/presetGallery/11-friction.ts
 import { AMBER, body, DEG, definePresets, PINK, SKY, wall, world } from '../presetKit';
 import type { WorldState } from '../types';
 
 export default definePresets({
   field: '力学',
-  category: '坂・レール',
+  category: '剛体・積み木',
   presets: [
     {
       id: 'friction-slope',

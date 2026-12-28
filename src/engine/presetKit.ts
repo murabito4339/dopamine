@@ -86,11 +86,6 @@ export const G0 = 9.8;
 /** 質点の見た目の半径 (px) → 物理半径 (m) */
 export const PX = 1 / 130;
 
-/** 重力のない設定。回路だけの図や、上から見た図に使う */
-export const NO_GRAVITY = { gravityEnabled: false };
-/** 枝分かれのある回路の視点。狭い画面でも、右端の部品の値まで入る */
-export const CIRCUIT_CAMERA: PresetCamera = { x: 0.15, y: 0.2, pixelsPerMeter: 80 };
-
 const DEFAULT_SETTINGS: Omit<WorldSettings, keyof FieldSettings> = {
   gravityY: G0,
   gravityEnabled: true,
