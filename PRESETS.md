@@ -1,0 +1,449 @@
+# プリセットの足し方
+
+このファイルだけを読めば、新しいプリセットを足せます。
+編集するのは **`src/engine/presetGallery.ts` の 1 ファイルだけ**です（新しい分類を作るときだけ、[もう 1 ファイル](#新しい分類を作る)）。
+
+## 手順
+
+1. `presetGallery.ts` に、最初の状態を組み立てて返す関数を書く。置く場所は `export const GALLERY_PRESETS` より上、近い分類の関数の並び。
+2. 同じファイルの `GALLERY_PRESETS` に 1 件足す。目次には、この配列の順に並ぶ。
+3. [確認する](#確認)。
+
+```ts example
+// 1. 組み立てる関数
+function pendulumLengths(): WorldState {
+  const pivot = pin('pivot', 0, 1.6);
+  const bobs = [0.4, 0.9, 1.6].map((length, i) => {
+    const angle = 20 * DEG;
+    return pt(`bob${i}`, length * Math.sin(angle), 1.6 - length * Math.cos(angle), {
+      color: COLORS[i],
+    });
+  });
+  return world({
+    particles: [pivot, ...bobs],
+    rods: bobs.map((bob) => rodBetween(pivot, bob)),
+    settings: { maxTrailLength: 60 },
+  });
+}
+```
+
+```ts
+// 2. GALLERY_PRESETS に足す 1 件
+{
+  id: 'pendulum-lengths',
+  name: '振り子の長さと周期',
+  category: '振り子・カオス',
+  description: '長さが 4 倍の振り子は、周期が 2 倍になります。いちばん短い振り子が 2 往復するあいだに、いちばん長い振り子は 1 往復します。',
+  build: pendulumLengths,
+},
+```
+
+| 項目 | 決まり |
+|---|---|
+| `id` | 英小文字とハイフン。ほかと重ならないこと |
+| `name` | 20 字くらいまで。補足は半角の `( )` に入れる |
+| `category` | `PresetCategory` にあるもの: `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `電磁気学` / `気体` / `座標系` |
+| `description` | 1〜3 文。**何が起きるか**と**なぜか**を、見て確かめられる言葉で書く。「美しい」などの感想は書かない |
+| `camera` | 省略可。`{ x, y, pixelsPerMeter }`。省略すると `{ x: 0, y: 0.25, pixelsPerMeter: 130 }` |
+| `build` | 組み立てる関数 |
+
+守ること:
+
+- **毎回まったく同じ状態を返す。** 「最初に戻す」は関数を呼び直すだけなので、`Math.random()` や時刻を使うと戻らない。ばらつきが欲しいときは `seededRandom(番号)` を使う。
+- **値は JSON にできるものだけ。** 関数やクラスを入れない。
+- **エンジンの計算は書き換えない。** プリセットのためだけに `solver.ts` などを変えない。
+
+## 座標と単位
+
+- x は右、y は**上**が正。長さは m、質量は kg、時間は s、力は N、角度は **rad**（反時計回りが正）。度で書くときは `20 * DEG`。
+- 標準の視点で PC に表示すると、およそ x = −2.7〜2.7、y = −2.3〜2.8 が見える。**動きまわる範囲も含めて、この中に収める。** 収まらないときは `camera` の `pixelsPerMeter` を小さくする。スマホでは横がおよそ −1.4〜1.4 に狭まる。
+- 剛体の `x`, `y` は**重心**。三角形の重心は、底辺から高さの 1/3 の所にある。
+- 質点の `radius` だけは**画面上の px**（標準 10）。物理の半径は `radius * PX` (m) で、最小 0.03 m。つまり標準の質点の半径は約 0.077 m。
+
+## 用意されているヘルパー
+
+同じファイルの上のほうにあり、そのまま呼べます。省略した項目には標準の値が入ります。
+
+| 呼び方 | 作るもの |
+|---|---|
+| `world({ particles, bodies, …, settings })` | 全体。**書かなかった要素は空、設定は標準値**になる。名前（P1, B1…）も自動で付く |
+| `pt(id, x, y, { … })` | 質点。標準は 1 kg・静止・青・半径 10 px |
+| `pin(id, x, y)` | 動かない点（灰色の四角） |
+| `body(id, shape, x, y, { … })` | 剛体。標準は 1 kg・自由に動く・反発 0.1・摩擦 0.5 |
+| `floorBody(y, 幅 = 7, 摩擦 = 0.6)` | 床にする固定の板。厚さ 0.28 m なので、**上の面は y + 0.14** |
+| `wall(id, x1, y1, x2, y2, 反発 = 0.5, 摩擦 = 0.05)` | 直線の壁・坂 |
+| `boxWalls(半分の幅, 下の y, 上の y, 反発)` | 四方を囲む摩擦のない壁 4 枚（配列）。x = 0 が中心 |
+| `rampCurve(id, points, 反発 = 0, 色)` | 点の列に沿った曲がった台 |
+| `rodBetween(a, b)` | 質点どうしの棒。長さは今の距離 |
+| `springBetween(a, b, k, 減衰, 自然長?)` | 質点どうしのばね。自然長を省くと今の距離 |
+| `hinge(id, 剛体の id, 剛体側の点, 相手側の点, { … })` | 回転軸 |
+| `localToWorld(body, { x, y })` | 剛体上の点が、ワールドのどこにあるか |
+| `circleIntersection(a, ra, b, rb, side)` | 2 円の交点。リンク機構の関節の位置を求めるのに使う |
+| `rotatingFrame(omega, 慣性系から見るか = false)` | 回転系の設定 |
+| `distance(a, b)` | 2 点の距離 |
+| `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
+
+定数: `DEG`（度 → rad）、`G0`（9.8）、`PX`（px → m）、`CENTER`（`{ x: 0, y: 0 }`）。
+色は[見た目](#見た目)を参照。
+
+## 置けるもの
+
+どの例も、そのまま関数の戻り値にできます。
+
+### 質点
+
+`vx` `vy`（初速）、`mass`、`charge`（電荷 C）、`color`、`radius`、`isFixed` を指定できる。回転はしない。
+
+```ts example
+world({
+  particles: [pt('ball', -2, 0, { vx: 3, vy: 5, mass: 0.5, color: PINK })],
+})
+```
+
+### 剛体
+
+形は 4 種類: `{ kind: 'circle', radius }`、`{ kind: 'rect', width, height }`、`{ kind: 'right-triangle', width, height }`（直角は左下）、`{ kind: 'equilateral-triangle', size }`。
+
+動き方は `motionType` で決める。
+
+- `'dynamic'`（標準）: 力を受けて動く。
+- `'static'`: 動かない台や壁。
+- `'kinematic'`: 決めたとおりに動く。`kinematic: { vx, vy, omega, ampX, ampY, freq }` で、一定の速度・回転・振動（振幅 m、周波数 Hz）を与える。**6 項目すべてを書く。**
+
+```ts example
+world({
+  bodies: [
+    floorBody(-1.4),
+    body('box', { kind: 'rect', width: 0.5, height: 0.3 }, 0.6, 0.5, { angle: 20 * DEG, mass: 2 }),
+    body('fan', { kind: 'rect', width: 1.4, height: 0.1 }, 0, -0.4, {
+      motionType: 'kinematic',
+      color: PINK,
+      kinematic: { vx: 0, vy: 0, omega: 2, ampX: 0, ampY: 0, freq: 1 },
+    }),
+  ],
+})
+```
+
+### 壁と曲線
+
+`wall` と `rampCurve` には質点も剛体も当たる。レール（`mode: 'rail'`）は**質点専用**で、始めにレールの上（0.12 m 以内）に置いた質点が、外れずに滑る。
+
+```ts example
+world({
+  particles: [pt('bead', -1, 1, { color: PINK }), pt('ball', 1.2, 1.5)],
+  walls: [wall('slope', 0.4, -0.6, 2.2, 0.4, 0.3, 0)],
+  curves: [
+    {
+      id: 'rail',
+      mode: 'rail',
+      points: Array.from({ length: 41 }, (_, i) => {
+        const x = -1 + i / 20;
+        return { x, y: x * x };
+      }),
+      restitution: 0,
+      friction: 0,
+      color: INKS.magenta,
+    },
+  ],
+})
+```
+
+曲線の点は、進行方向に 40〜100 点ほど並べるとなめらかになる。
+サイクロイドなどの決まった曲線は、`curveUtils.ts` の `generateCurvePoints(spec)` で点を作れる。`spec` も一緒に入れておくと、画面で形を編集できる。
+
+### 棒・ばね・紐・滑車
+
+端は、質点なら `aId` だけ、**剛体なら `aId` と `aLocal`（重心から見た点）の両方**を書く。`aLocal` を忘れると、剛体につながらない。
+
+```ts example
+(() => {
+  const top = pin('top', -1.2, 1.5);
+  const bob = pt('bob', -1.2, 0.3);
+  return world({
+    particles: [top, bob, pin('hook', 1, 1.5), pin('axle', 0, 1.5), pt('m1', -0.3, 0.2), pt('m2', 0.3, 0.4, { mass: 1.5 })],
+    bodies: [body('sign', { kind: 'rect', width: 0.8, height: 0.3 }, 1, 0.4)],
+    // ばね: 質点どうしなら springBetween、剛体につなぐときは直接書く
+    springs: [springBetween(top, bob, 30, 0.1, 0.9)],
+    // 紐: たるむ。length より離れたときだけ引く
+    ropes: [
+      { id: 'rope1', aId: 'hook', bId: 'sign', bLocal: { x: -0.4, y: 0.15 }, length: 1.05 },
+      { id: 'rope2', aId: 'hook', bId: 'sign', bLocal: { x: 0.4, y: 0.15 }, length: 1.05 },
+    ],
+    // 滑車: a → 滑車 → b の合計の長さが length を超えない
+    pulleys: [{ id: 'pulley', pulleyId: 'axle', aId: 'm1', bId: 'm2', length: 2.6 }],
+  });
+})()
+```
+
+棒は `rods: [{ id, aId, bId, length }]`。質点どうしなら `rodBetween(a, b)`。
+棒の `length` は、最初の 2 点の距離と必ず一致させる。ずれていると、始めの一瞬で引き戻されて跳ねる。
+
+ばね・棒・紐・回転軸には `breakForce`（N）を付けられる。その力を超えると壊れる。
+
+### 回転軸とモーター
+
+`hinge(id, 剛体, 剛体側の点, 相手側の点, 設定)`。剛体側の点は、その剛体の**重心から見た**位置。
+
+- 背景に留める: 相手側の点は**ワールドの座標**。
+- 剛体どうしをつなぐ: 設定に `bodyBId` を書き、相手側の点は**相手の重心から見た**位置にする。重なる 2 つをつなぐときは `noCollide: true` も付ける。
+
+```ts example
+world({
+  bodies: [
+    // 左端を (0, 0.8) に留めた腕を、モーターで回す
+    body('arm', { kind: 'rect', width: 1, height: 0.1 }, 0.5, 0.8),
+    // 腕の先に、もう 1 本をつなぐ
+    body('tail', { kind: 'rect', width: 0.8, height: 0.1 }, 1.4, 0.8, { color: PINK }),
+  ],
+  hinges: [
+    hinge('motor', 'arm', { x: -0.5, y: 0 }, { x: 0, y: 0.8 }, { motorEnabled: true, motorSpeed: 2 }),
+    hinge('elbow', 'arm', { x: 0.5, y: 0 }, { x: -0.4, y: 0 }, { bodyBId: 'tail', noCollide: true }),
+  ],
+})
+```
+
+| 設定 | 意味 |
+|---|---|
+| `motorEnabled`, `motorSpeed`, `maxMotorTorque` | 目標の角速度（rad/s、反時計回りが正）で回す。最大トルクの標準は 50 N·m |
+| `springEnabled`, `springK`, `springDamping`, `restAngle` | `restAngle` に戻すばね |
+| `limitEnabled`, `limitLower`, `limitUpper` | 曲がる範囲。`restAngle` から測る (rad) |
+
+角度と角速度は、背景に留めたときは**その剛体**のもの、剛体どうしのときは**最初の剛体から見た相手**（`bodyBId`）のもの。
+
+### スライダー・歯車・ねじりばね・スラスター
+
+```ts example
+world({
+  particles: [
+    pin('left', -1.9, -1), pin('center', -1.5, -1), pt('tip', -1.5, -0.4),
+    pt('rocket', 1.5, -1, { color: GREEN }),
+  ],
+  bodies: [
+    // 円盤の間隔 = 半径の和 なら歯車、離すならベルト
+    body('gearA', { kind: 'circle', radius: 0.3 }, -1, 1),
+    body('gearB', { kind: 'circle', radius: 0.6 }, -0.1, 1, { color: PINK }),
+    body('block', { kind: 'rect', width: 0.4, height: 0.3 }, 0, -0.5, { vx: 1, color: AMBER }),
+  ],
+  hinges: [
+    hinge('axisA', 'gearA', CENTER, { x: -1, y: 1 }, { motorEnabled: true, motorSpeed: 3 }),
+    hinge('axisB', 'gearB', CENTER, { x: -0.1, y: 1 }),
+  ],
+  gears: [{ id: 'mesh', kind: 'mesh', bodyAId: 'gearA', bodyBId: 'gearB' }], // ベルトは kind: 'belt'
+  sliders: [
+    {
+      id: 'groove',
+      targetId: 'block',
+      targetLocal: CENTER, // 質点に付けるときは書かない
+      x: 0,
+      y: -0.5,
+      angle: 0, // 溝の向き (rad)
+      limitEnabled: true,
+      minOffset: -0.8, // (x, y) から溝に沿って測った範囲 (m)
+      maxOffset: 0.8,
+      lockRotation: true, // 剛体を restAngle の向きに保つ
+      restAngle: 0,
+    },
+  ],
+  // left → center → tip の角度を restAngle に戻す
+  torsionSprings: [
+    { id: 'torsion', aId: 'left', centerId: 'center', bId: 'tip', k: 8, damping: 0.2, restAngle: -90 * DEG },
+  ],
+  thrusters: [
+    {
+      id: 'thruster',
+      targetKind: 'particle', // 剛体なら 'body'
+      targetId: 'rocket',
+      localOffset: CENTER, // 剛体の、重心から見た噴射の位置
+      localAngle: 90 * DEG, // 押す向き。剛体に付けると一緒に回る
+      mode: 'constant', // 'oscillating' は force + oscAmplitude·sin(2π·oscFreq·t)、'manual' は T キーで噴射
+      force: 12,
+      oscAmplitude: 0,
+      oscFreq: 1,
+      manualActive: false,
+    },
+  ],
+})
+```
+
+歯車には必ず、それぞれの円盤を支える回転軸を付ける。
+
+### 電場・磁場・クーロン力
+
+質点や剛体に `charge` を付け、場は `settings` に書く。
+
+```ts example
+world({
+  particles: [
+    pt('plus', -2, 0.5, { vx: 2, charge: 1, color: INKS.positive }),
+    pt('minus', -2, -0.5, { vx: 2, charge: -1, color: INKS.negative }),
+  ],
+  settings: {
+    gravityEnabled: false,
+    coulombEnabled: false, // 電荷どうしの力を見せないときは切る（標準は入）
+    magneticField: 3, // 手前向きが正。電場は electricFieldX, electricFieldY
+  },
+})
+```
+
+### 万有引力
+
+重さのある物どうしがすべて引き合う。円軌道の速さは √(G·M/r)。
+
+```ts example
+world({
+  particles: [
+    pt('star', 0, 0, { mass: 40, isFixed: true, color: AMBER, radius: 18 }),
+    pt('planet', 1.5, 0, { vy: Math.sqrt(40 / 1.5), mass: 0.01, radius: 7 }),
+  ],
+  settings: { gravityEnabled: false, universalGravitationEnabled: true, G: 1, maxTrailLength: 200 },
+})
+```
+
+### 座標系
+
+```ts example
+world({
+  particles: [pt('ball', 0, 0, { vx: 0.4 })],
+  settings: { gravityEnabled: false, maxTrailLength: 400, frame: rotatingFrame(0.9) },
+})
+```
+
+加速する系は `frame: { ...createFieldSettings().frame, kind: 'accelerating', accelX: 3, accelY: 0 }`。
+位置も速度も、**選んだ座標系の中で見た値**を書く。
+
+### 気体
+
+箱を作ってから、`addGasParticles(ワールド, 箱, 個数, 温度 kT)` で粒子を詰める。粒子は同じ速さで始まり、箱の中ではいつも弾性衝突する。
+
+```ts example
+(() => {
+  const box = createGasBox('gas', -1.5, -0.8, 3, 2); // 左下の x, y, 幅, 高さ
+  const w = gasWorld([box]); // 重力のない、箱だけの世界。ほかの物も置くなら world({ gasBoxes: [box], … })
+  addGasParticles(w, box, 100, 0.5); // 最大 200 個。5 つ目に { mass, radius, color } を渡すと別の種類になる
+  box.targetWidth = 2; // 右の壁を動かすとき
+  box.pistonSpeed = 0.2;
+  // box.wallTemperature = 1; // 壁を一定の温度に保つとき
+  return w;
+})()
+```
+
+気体のプリセットを開くと、「解析」タブが自動で開く。
+
+## 設定（`settings`）
+
+標準から変えるものだけを書きます。
+
+| 設定 | 標準 | 意味 |
+|---|---|---|
+| `gravityEnabled`, `gravityY` | `true`, 9.8 | 下向きの重力 (m/s²)。値は正で書く |
+| `airDrag` | 0 | 速度に比例する抵抗 |
+| `quadraticDrag` | 0 | 速度の 2 乗に比例する抵抗 (kg/m) |
+| `particleCollisionsEnabled` | `false` | **質点どうし**をぶつける |
+| `particleRestitution` | 0.9 | 質点の反発係数（質点どうし・質点と剛体）。1 で完全弾性 |
+| `particleFriction` | 0.05 | 質点の摩擦係数（同上） |
+| `universalGravitationEnabled`, `G` | `false`, 1 | 万有引力 |
+| `electricFieldX`, `electricFieldY`, `magneticField` | 0 | 電場 (V/m) と磁場 (T) |
+| `coulombEnabled`, `coulombK` | `true`, 5 | 電荷どうしの力 |
+| `frame` | 慣性系 | 座標系 |
+| `maxTrailLength` | 220 | 軌跡の長さ。1 秒で 60 点。0 で消える |
+| `substeps` | 20 | 1 フレームの計算の細かさ。速い動きや硬いばねで 24〜60 |
+
+## 見た目
+
+- 色は `INKS` の名前か、短い別名を使う。**色コードを直接書かない。**
+
+  | 別名 | 元の名前 | 使いどころ |
+  |---|---|---|
+  | `SKY` `PINK` `GREEN` `AMBER` `VIOLET` `ROSE` | `blue` `magenta` `green` `ochre` `purple` `brown` | 物体。この順で `COLORS[0]`〜`COLORS[5]` |
+  | `SLATE` `PALE` | `slate` `silver` | 床・壁・目立たせない物 |
+  | — | `INKS.positive` `INKS.negative` | 正と負の電荷 |
+
+- 7 個以上を見分けるときは `hueInk(色相)`（0〜360）。
+- **見てほしい物に色を付け、脇役は `SLATE` か `PALE` にする。** 説明文で色を呼ぶなら、図の色と合わせる。
+- 軌跡が主役でないプリセットは、`maxTrailLength` を 0〜60 にする。
+- 比べるプリセットは、違う条件を 1 つだけにして、ほかはそろえる。
+
+## 間違えやすいところ
+
+- **反発と摩擦は、組み合わせで決まる。** 剛体と剛体・壁・曲線の台では、反発は**大きいほう**、摩擦は**2 つの積の平方根**。片方の摩擦が 0 なら、まったく効かない。
+- **質点と壁・曲線の台では、壁側の反発と摩擦だけ**が使われる。`particleRestitution` は効かない。
+- **質点と剛体は、いつでもぶつかる。** `particleCollisionsEnabled` が切り替えるのは質点どうしだけ。`pin` も剛体に当たるので、剛体を留めるときは `pin` ではなく `hinge` を使う。
+- **つないだ物どうしもぶつかる。** 棒や紐の端は剛体の縁に付け、相手とのあいだを空ける。回転軸でつないだ剛体には `noCollide: true` を付ける。
+- **最初から重ねない。** めり込んだ状態で始めると、押し出されて飛び出す。坂の上には、面に垂直な向きに半径（剛体なら厚みの半分）だけ浮かせて置く。
+- **摩擦で坂に止まっている物も、ごくゆっくりずれる**（20° の坂で 1 秒に約 3 mm）。長いあいだ完全に止めておきたい物は `static` にする。
+- **硬いばねは発散する。** √(k/m) ÷ (60 × `substeps`) が 0.1 を超えるなら、`substeps` を増やすか k を下げる。
+- **剛体を増やしすぎない。** 剛体は 20 個、質点は 150 個くらいまでが目安。
+- **棒でつないだ物が壁や床に何度も当たると、エネルギーがずれやすい。** そういう動きを主役にしない。
+
+## 確認
+
+```bash
+npm run build   # 型チェックとビルド。エラーが出ないこと
+npm run dev     # 画面で見る。上の目次から名前で探せる
+```
+
+- [ ] 目次の、思った分類に出ている
+- [ ] 最初の 10 秒ほどで、説明文に書いたことが実際に起きる
+- [ ] 1 分ほど動かしても、物が飛び散ったり、画面の外へ消えたりしない
+- [ ] 「最初に戻す」で、まったく同じ動きになる
+- [ ] 摩擦や抵抗のないプリセットでは、「解析」タブのエネルギーが「一定」のまま。「計算の誤差」が目立つなら `substeps` を増やす
+- [ ] 説明文に数値や比（「2 倍」「45°」など）を書いたなら、画面の値で確かめた
+
+`main` に push すると、そのまま公開サイトに反映されます。
+
+## 新しい分類を作る
+
+1. `presetGallery.ts` の `PresetCategory` に名前を足す。
+2. `presets.ts` の `PRESET_FIELDS` で、合う分野（力学・電磁気学・熱・統計・座標系）の `categories` に同じ名前を足す。**これを忘れると、目次に出ない。**
+
+分類は、プリセットが 3 つ以上たまる見込みがあるときだけ作ります。
+
+## 実例: 摩擦の大きさくらべ
+
+剛体・壁・置き方の計算を含む、ひととおりの例です。
+
+```ts example
+function frictionSlope(): WorldState {
+  const tilt = 20 * DEG;
+  const top = { x: -2, y: 1 };
+  const length = 3.2;
+  const size = 0.3;
+  // 坂に沿って s 進んだ所に、面から厚みの半分だけ浮かせて置く
+  const onSlope = (s: number) => ({
+    x: top.x + s * Math.cos(tilt) + (size / 2 + 0.001) * Math.sin(tilt),
+    y: top.y - s * Math.sin(tilt) + (size / 2 + 0.001) * Math.cos(tilt),
+  });
+  const end = { x: top.x + length * Math.cos(tilt), y: top.y - length * Math.sin(tilt) };
+  // 坂の摩擦を 1 にしたので、箱の摩擦を μ² にすると、組み合わせた値が μ になる
+  const box = (id: string, s: number, mu: number, color: string) => {
+    const { x, y } = onSlope(s);
+    return body(id, { kind: 'rect', width: size, height: size }, x, y, {
+      angle: -tilt,
+      restitution: 0,
+      friction: mu * mu,
+      color,
+    });
+  };
+  return world({
+    bodies: [box('rough', 0.4, 0.5, SKY), box('middle', 1, 0.3, PINK), box('smooth', 1.6, 0.1, AMBER)],
+    walls: [
+      wall('slope', top.x, top.y, end.x, end.y, 0, 1),
+      wall('floor', end.x, end.y, 2.4, end.y, 0, 1),
+      wall('stop', 2.4, end.y, 2.4, end.y + 0.6, 0, 0),
+    ],
+    settings: { maxTrailLength: 0 },
+  });
+}
+```
+
+```ts
+{
+  id: 'friction-slope',
+  name: '摩擦の大きさくらべ',
+  category: '剛体・積み木',
+  description: '傾き 20° の坂に、摩擦係数だけが違う 3 つの箱を置きました。tan 20° ≒ 0.36 より小さい 0.1 と 0.3 の箱は滑り落ち、0.5 の青い箱はその場に残ります。',
+  build: frictionSlope,
+},
+```
+
+ほかの書き方は、`presetGallery.ts` の近い分類の関数が手本になります。
