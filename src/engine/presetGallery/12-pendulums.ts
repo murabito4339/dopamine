@@ -2,8 +2,10 @@ import {
   AMBER,
   bareWorld,
   body,
+  CENTER,
   COLORS,
   definePresets,
+  DEG,
   G0,
   hueInk,
   INKS,
@@ -69,6 +71,13 @@ export default definePresets({
       name: 'しなるロープ (16連結)',
       description: '水平に伸ばしたロープを放すと、エネルギーが先端に集まり、ムチのように加速します。',
       build: whipRope,
+    },
+    {
+      id: 'parametric-swing',
+      name: 'ブランコのこぎ方 (2倍の振動数で育つ揺れ)',
+      description: '支点を上下に揺らします。左は振り子の固有振動数の2倍、右は1.5倍です。左だけ、始めのわずかな揺れがどんどん大きくなります。1往復に2回、体を上げ下げするブランコのこぎ方と同じ仕組みです。',
+      camera: { x: 0, y: 0.25, pixelsPerMeter: 110 },
+      build: parametricSwing,
     },
   ],
 });
@@ -221,4 +230,39 @@ function whipRope(): WorldState {
     rods.push(rodBetween(particles[i - 1], p));
   }
   return world({ particles, rods, settings: { airDrag: 0.01, maxTrailLength: 30 } });
+}
+
+function parametricSwing(): WorldState {
+  const length = 1;
+  const natural = Math.sqrt(G0 / length) / (2 * Math.PI);
+  const start = 3 * DEG;
+  // 揺れが育つほうの位相で始める
+  const startSpeed = -start * Math.sqrt(G0 * length);
+  const swings = [2, 1.5].map((ratio, i) => {
+    const x = i === 0 ? -1.15 : 1.15;
+    return {
+      pivot: body(`b_pivot${i}`, { kind: 'circle', radius: 0.05 }, x, 0.9, {
+        motionType: 'kinematic',
+        color: SLATE,
+        kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0.08, freq: ratio * natural },
+      }),
+      bob: pt(`bob${i}`, x + length * Math.sin(start), 0.9 - length * Math.cos(start), {
+        vx: startSpeed,
+        color: i === 0 ? SKY : PINK,
+        radius: 12,
+      }),
+    };
+  });
+  return world({
+    bodies: swings.map((s) => s.pivot),
+    particles: swings.map((s) => s.bob),
+    rods: swings.map((s, i) => ({
+      id: `r_swing${i}`,
+      aId: s.pivot.id,
+      aLocal: CENTER,
+      bId: s.bob.id,
+      length,
+    })),
+    settings: { airDrag: 0.08, maxTrailLength: 90 },
+  });
 }

@@ -1,10 +1,4 @@
-import {
-  addGasParticles,
-  createGasBox,
-  definePresets,
-  gasWorld,
-  INKS,
-} from '../presetKit';
+import { addGasParticles, createGasBox, definePresets, gasWorld, INKS, wall } from '../presetKit';
 import type { WorldState } from '../types';
 
 export default definePresets({
@@ -46,6 +40,12 @@ export default definePresets({
       name: '重力と気体 (大気の濃さ)',
       description: '重力のある箱の気体は、下ほど濃く、上ほど薄くなります。温度を上げると、粒子が高い所まで広がります。',
       build: atmosphereGas,
+    },
+    {
+      id: 'gas-free-expansion',
+      name: '戻らない気体 (仕切りを外す)',
+      description: '2秒後に、まん中の仕切りが外れます。上の80個は箱全体に広がり、もう左半分には戻りません。下の3個は、ときどき全部が左に戻ります。粒子が多いほど、そろって戻る偶然が起こりにくくなるからです。広がっても温度は変わりません。',
+      build: freeExpansion,
     },
   ],
 });
@@ -100,5 +100,27 @@ function atmosphereGas(): WorldState {
   const w = gasWorld([box], { gravityEnabled: true });
   box.wallTemperature = 0.6;
   addGasParticles(w, box, 120, 0.6);
+  return w;
+}
+
+/** 左半分に詰めてから箱を広げ、仕切りで止めておく。仕切りは 1 枚で、上下の箱を貫く */
+function freeExpansion(): WorldState {
+  const [left, width] = [-1.8, 3.6];
+  const [many, few] = [
+    createGasBox('many', left, 0.2, width / 2, 1.8),
+    createGasBox('few', left, -1.8, width / 2, 1.8),
+  ];
+  const w = gasWorld([many, few]);
+  addGasParticles(w, many, 80, 0.5);
+  addGasParticles(w, few, 3, 0.5);
+  for (const box of [many, few]) box.width = box.targetWidth = width;
+  w.walls = [wall('partition', 0, -1.8, 0, 2, 1, 0)];
+  w.events = [
+    {
+      id: 'open',
+      trigger: { kind: 'time', time: 2 },
+      action: { kind: 'remove', targetKind: 'wall', targetId: 'partition' },
+    },
+  ];
   return w;
 }

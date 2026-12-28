@@ -72,7 +72,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `renderer/fieldLines.ts`, `fieldRegions.ts` | 電気力線・等電位線・磁力線、区切った場と ⊙⊗ の記号 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
-| `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次、再生の操作 |
+| `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次（見出しごとの開閉をブラウザに記憶する）、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
 | `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
 | `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |

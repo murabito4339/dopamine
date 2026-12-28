@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { PRESET_FIELDS, type PresetMeta } from '../engine/presets';
 
 interface PresetIndexProps {
@@ -8,10 +8,23 @@ interface PresetIndexProps {
   onSelect: (id: string) => void;
 }
 
-/** プリセットの目次。ボタンを押すと、分野ごとの一覧を画面いっぱいの幅で開く */
+const STORAGE_KEY = 'dopa-closed-preset-groups';
+
+/** 前に閉じた見出し。記録がないか、ブラウザが保存を許さないときは、すべて開いておく */
+function loadClosedGroups(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** プリセットの目次。ボタンを押すと、分野ごとの一覧を画面いっぱいの幅で開く。見出しを押すと開閉する */
 export function PresetIndex({ presets, currentPresetId, title, onSelect }: PresetIndexProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [closedGroups, setClosedGroups] = useState(loadClosedGroups);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -45,6 +58,21 @@ export function PresetIndex({ presets, currentPresetId, title, onSelect }: Prese
     })).filter((g) => g.categories.length > 0);
   }, [presets, query]);
 
+  // 探しているあいだは、見つかったものを隠さない
+  const isOpen = (key: string) => query.trim() !== '' || !closedGroups.includes(key);
+
+  const toggle = (key: string) => {
+    const next = closedGroups.includes(key)
+      ? closedGroups.filter((k) => k !== key)
+      : [...closedGroups, key];
+    setClosedGroups(next);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // 保存できなくても、開閉はできる
+    }
+  };
+
   return (
     <div ref={rootRef} className="min-w-0 flex-1 md:flex-none">
       <button
@@ -75,40 +103,84 @@ export function PresetIndex({ presets, currentPresetId, title, onSelect }: Prese
               key={group.field}
               className="border-t border-ink py-3 md:grid md:grid-cols-[6rem_1fr] md:gap-4"
             >
-              <h2 className="mb-2 text-[15px] font-bold">{group.field}</h2>
-              <div className="gap-6 sm:columns-2 lg:columns-3 xl:columns-4">
-                {group.categories.map((category) => (
-                  <div key={category.title} className="mb-4 break-inside-avoid">
-                    {category.title !== group.field && (
-                      <h3 className="mb-0.5 text-[11px] text-ink-soft">{category.title}</h3>
-                    )}
-                    <ul>
-                      {category.items.map((p) => (
-                        <li key={p.id}>
-                          <button
-                            type="button"
-                            title={p.description}
-                            aria-current={p.id === currentPresetId}
-                            onClick={() => {
-                              onSelect(p.id);
-                              setOpen(false);
-                            }}
-                            className={`w-full px-1.5 py-[3px] text-left text-[13px] leading-snug ${
-                              p.id === currentPresetId ? 'bg-ink text-paper' : 'hover:bg-hover'
-                            }`}
-                          >
-                            {p.name}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
+              <h2 className={`text-[15px] font-bold ${isOpen(group.field) ? 'mb-2' : ''}`}>
+                <Toggle isOpen={isOpen(group.field)} onClick={() => toggle(group.field)}>
+                  {group.field}
+                </Toggle>
+              </h2>
+              {isOpen(group.field) && (
+                <div className="gap-6 sm:columns-2 lg:columns-3 xl:columns-4">
+                  {group.categories.map((category) => {
+                    // 分野と同じ名前の分類は見出しを出さず、分野の見出しで開閉する
+                    const hasHeading = category.title !== group.field;
+                    const key = `${group.field}/${category.title}`;
+                    return (
+                      <div key={category.title} className="mb-4 break-inside-avoid">
+                        {hasHeading && (
+                          <h3 className="mb-0.5 text-[11px] text-ink-soft">
+                            <Toggle isOpen={isOpen(key)} onClick={() => toggle(key)}>
+                              {category.title}
+                            </Toggle>
+                          </h3>
+                        )}
+                        {(!hasHeading || isOpen(key)) && (
+                          <ul>
+                            {category.items.map((p) => (
+                              <li key={p.id}>
+                                <button
+                                  type="button"
+                                  title={p.description}
+                                  aria-current={p.id === currentPresetId}
+                                  onClick={() => {
+                                    onSelect(p.id);
+                                    setOpen(false);
+                                  }}
+                                  className={`w-full px-1.5 py-[3px] text-left text-[13px] leading-snug ${
+                                    p.id === currentPresetId
+                                      ? 'bg-ink text-paper'
+                                      : 'hover:bg-hover'
+                                  }`}
+                                >
+                                  {p.name}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           ))}
         </div>
       )}
     </div>
+  );
+}
+
+/** 開閉する見出し。文字の大きさと色は、外側の見出しに合わせる */
+function Toggle({
+  isOpen,
+  onClick,
+  children,
+}: {
+  isOpen: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={isOpen}
+      onClick={onClick}
+      className="flex w-full items-baseline justify-between gap-2 text-left hover:bg-hover"
+    >
+      {children}
+      <span aria-hidden className="font-normal text-ink-soft">
+        {isOpen ? '−' : '+'}
+      </span>
+    </button>
   );
 }

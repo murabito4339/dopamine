@@ -69,6 +69,13 @@ export default definePresets({
       description: 'ばねの膜の上で、ボールと箱が弾みながら互いに影響し合います。',
       build: trampoline,
     },
+    {
+      id: 'wave-junction',
+      name: '弦のつなぎ目で分かれる波',
+      description: '左の軽い弦から、重さが4倍の右の弦へ山を送ります。つなぎ目で、高さの約3分の1が谷になって戻り、約3分の2が山のまま半分の速さで進みます。',
+      camera: { x: 0, y: 0.1, pixelsPerMeter: 118 },
+      build: waveJunction,
+    },
   ],
 });
 
@@ -263,5 +270,34 @@ function trampoline(): WorldState {
       }),
     ],
     settings: { particleRestitution: 0.2, maxTrailLength: 60 },
+  });
+}
+
+/** 線密度だけが違う 2 本の弦をつなぐ。張力は同じなので、速さは 1/√(線密度) に比例する。自然長 0 のばねなら、振れが大きくても重ね合わせが成り立つ */
+function waveJunction(): WorldState {
+  const count = 81;
+  const spacing = 5 / (count - 1);
+  const junction = 44;
+  const k = 30;
+  const lightMass = 0.02;
+  const speed = spacing * Math.sqrt(k / lightMass);
+  const width = 0.3;
+  const particles = Array.from({ length: count }, (_, i) => {
+    const x = -2.5 + i * spacing;
+    if (i === 0 || i === count - 1) return pin(`p${i}`, x, 0);
+    const u = (x + 1.5) / width;
+    const y = 0.4 * Math.exp(-u * u);
+    const isLight = i < junction;
+    return pt(`p${i}`, x, y, {
+      mass: isLight ? lightMass : 4 * lightMass,
+      radius: isLight ? 3 : 6,
+      color: isLight ? SKY : AMBER,
+      vy: (speed * 2 * u * y) / width, // 右向きに進む波になる初速
+    });
+  });
+  return world({
+    particles,
+    springs: particles.slice(1).map((p, i) => springBetween(particles[i], p, k, 0, 0)),
+    settings: { gravityEnabled: false, maxTrailLength: 0 },
   });
 }

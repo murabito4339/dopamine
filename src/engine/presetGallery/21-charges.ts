@@ -1,9 +1,12 @@
 import {
   AMBER,
+  body,
   COLORS,
   definePresets,
   INKS,
+  PALE,
   pt,
+  rodBetween,
   SKY,
   VIOLET,
   wall,
@@ -45,6 +48,20 @@ export default definePresets({
       name: 'クーロン力でまわる負電荷',
       description: '中心の正電荷に引かれて負電荷が回ります。距離の2乗に反比例する力なので、惑星と同じ円や楕円の軌道になります。',
       build: chargedOrbit,
+    },
+    {
+      id: 'rotating-ion-trap',
+      name: '回る電場の罠 (イオントラップ)',
+      description: '正 (赤) と負 (青) の電荷を交互に4つ並べ、中央の近くに小さな正電荷を置きました。左の止まった電荷では、すぐに負の電荷へ吸い寄せられます。右のように速く回すと、逃げる向きが次々に入れ替わり、中央に閉じ込められます。',
+      camera: { x: 0, y: 0, pixelsPerMeter: 95 },
+      build: rotatingIonTrap,
+    },
+    {
+      id: 'cycloid-charge-wheel',
+      name: '電荷と車輪が描く同じ曲線',
+      description: '上向きの電場と手前向きの磁場の中で、静かに放した電荷 (上) と、転がる車輪のふちの点 (下) です。どちらも同じサイクロイドを描きます。電荷の動きは、一定の速さ E/B で進みながら回る運動だからです。',
+      camera: { x: 0, y: 0, pixelsPerMeter: 88 },
+      build: cycloidChargeWheel,
     },
   ],
 });
@@ -150,5 +167,76 @@ function chargedOrbit(): WorldState {
       orbit('e3', 1.6, 1, 0.75, VIOLET),
     ],
     settings: { gravityEnabled: false, coulombK: k, maxTrailLength: 300 },
+  });
+}
+
+/** 四重極の電場は、中央でつり合うが安定ではない。(6kQq/ma³) の平方根より速く回すと閉じ込められる */
+function rotatingIonTrap(): WorldState {
+  const arm = 0.7;
+  const spin = 5;
+  const trap = (key: string, cx: number, omega: number) => {
+    const electrodes = [0, 1, 2, 3].map((i) => {
+      const a = (i * Math.PI) / 2;
+      return pt(`${key}${i}`, cx + arm * Math.cos(a), arm * Math.sin(a), {
+        vx: -omega * arm * Math.sin(a),
+        vy: omega * arm * Math.cos(a),
+        isFixed: omega === 0,
+        mass: 1000,
+        charge: i % 2 === 0 ? -1 : 1,
+        color: i % 2 === 0 ? NEGATIVE : POSITIVE,
+        radius: 11,
+      });
+    });
+    const ion = pt(`${key}_ion`, cx + 0.12, 0.08, { charge: 0.1, color: AMBER, radius: 6 });
+    return { electrodes, ion };
+  };
+  const still = trap('still', -1.1, 0);
+  const turning = trap('turning', 1.1, spin);
+  const [a, b, c, d] = turning.electrodes;
+  return world({
+    particles: [...still.electrodes, still.ion, ...turning.electrodes, turning.ion],
+    // 4 つの電荷を、形の変わらない枠にして回す
+    rods: [rodBetween(a, b), rodBetween(b, c), rodBetween(c, d), rodBetween(d, a), rodBetween(a, c)],
+    settings: {
+      gravityEnabled: false,
+      particleCollisionsEnabled: true,
+      particleRestitution: 0,
+      substeps: 32,
+      maxTrailLength: 240,
+    },
+  });
+}
+
+function cycloidChargeWheel(): WorldState {
+  const magneticField = 2;
+  const radius = 0.35;
+  // 静かに放した 1 kg・1 C の電荷は、半径 mE/(qB²) の車輪のふちと同じ動きになる
+  const electricFieldY = radius * magneticField ** 2;
+  const speed = electricFieldY / magneticField;
+  const startX = -1.9;
+  const chargeY = 0.6;
+  const wheelBottom = -1.4;
+  const wheelRadius = radius - 0.04;
+  const wheel = body('b_wheel', { kind: 'circle', radius: wheelRadius }, startX, wheelBottom + radius, {
+    motionType: 'kinematic',
+    color: PALE,
+    kinematic: { vx: speed, vy: 0, omega: -magneticField, ampX: 0, ampY: 0, freq: 1 },
+  });
+  const rimLink = (side: 1 | -1) => ({
+    id: `r_rim${side}`,
+    aId: 'b_wheel',
+    aLocal: { x: side * 0.15, y: -0.2 },
+    bId: 'rim',
+    length: Math.hypot(0.15, radius - 0.2),
+  });
+  return world({
+    bodies: [wheel],
+    particles: [
+      pt('charge', startX, chargeY, { charge: 1, color: POSITIVE, radius: 7 }),
+      pt('rim', startX, wheelBottom, { mass: 0.1, color: SKY, radius: 4 }),
+    ],
+    rods: [rimLink(1), rimLink(-1)],
+    walls: [wall('w_road', -2.3, wheelBottom - 0.05, 5, wheelBottom - 0.05)],
+    settings: { gravityEnabled: false, electricFieldY, magneticField, maxTrailLength: 700 },
   });
 }

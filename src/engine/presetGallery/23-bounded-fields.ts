@@ -65,6 +65,13 @@ export default definePresets({
       show: { fieldLines: true },
       build: hangingCurrents,
     },
+    {
+      id: 'field-boundary-drift',
+      name: '磁場の境目を縫って進む電荷',
+      description: '上の段は、境目の下の磁場が上の2倍です。大きい半円と小さい半円をつなぎながら、直径の差だけ右へずれていきます。下の段は、上下で磁場の向きが逆です。曲がる向きが入れ替わるので、蛇行しながら速く進みます。',
+      camera: { x: 0, y: 0, pixelsPerMeter: 90 },
+      build: fieldBoundaryDrift,
+    },
   ],
 });
 
@@ -194,5 +201,25 @@ function hangingCurrents(): WorldState {
     ropes: xs.map((_, i) => ({ id: `string${i}`, aId: `hook${i}`, bId: `wire${i}`, length })),
     // 揺れをおさめて、つり合いの位置で止める
     settings: { airDrag: 0.25, maxTrailLength: 0 },
+  });
+}
+
+function fieldBoundaryDrift(): WorldState {
+  const [halfWidth, depth] = [2.1, 0.8];
+  const speed = 1.5;
+  // 1 kg・1 C の電荷の半径は v/B
+  const lane = (key: string, y: number, above: number, below: number, color: string) => ({
+    particle: pt(`q_${key}`, -1.8, y, { vy: speed, charge: 1, color, radius: 6 }),
+    regions: [
+      fieldRegion(`${key}_above`, 0, y + depth / 2, 2 * halfWidth, depth, { magnetic: above }),
+      fieldRegion(`${key}_below`, 0, y - depth / 2, 2 * halfWidth, depth, { magnetic: below }),
+    ],
+  });
+  const lanes = [lane('strength', 1, 3, 6, SKY), lane('direction', -1, 3, -3, PINK)];
+  return world({
+    particles: lanes.map((l) => l.particle),
+    fieldRegions: lanes.flatMap((l) => l.regions),
+    walls: [wall('w_end', halfWidth, -1.8, halfWidth, 1.8, 0, 0.9)],
+    settings: { ...BEAM, maxTrailLength: 1000 },
   });
 }

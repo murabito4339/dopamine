@@ -1,4 +1,16 @@
-import { barOn, definePresets, part, pt, SKY, wires, world } from '../presetKit';
+import {
+  barOn,
+  definePresets,
+  part,
+  pin,
+  PINK,
+  pt,
+  SKY,
+  springBetween,
+  wires,
+  world,
+} from '../presetKit';
+import type { WorldState } from '../types';
 
 const NO_GRAVITY = { gravityEnabled: false };
 /** 狭い画面でも、右端の部品の値まで入る視点 */
@@ -294,5 +306,46 @@ export default definePresets({
           settings: { ...NO_GRAVITY, magneticField: -2 },
         }),
     },
+    {
+      id: 'spring-circuit-analogy',
+      name: 'ばねと電気振動は同じ式',
+      description:
+        'おもりの質量とコイル、ばね定数と 1/C を同じ数にそろえました。おもりの速さと電流は、大きさがいつも同じ数になります。周期はどちらも 1.99 秒です。下の段は、ばねの減衰と同じ数の抵抗を入れたので、同じように弱まります。',
+      camera: { x: 0.1, y: 0.2, pixelsPerMeter: 80 },
+      build: springCircuitAnalogy,
+    },
   ],
 });
+
+/** m = L, k = 1/C, 減衰 = R, 位置のずれ = 電気量 と置くと、2 つの式は同じになる */
+function springCircuitAnalogy(): WorldState {
+  const [mass, k, start] = [1, 10, 0.4];
+  const rows = [
+    { y: 1.2, damping: 0, color: SKY },
+    { y: -0.8, damping: 0.2, color: PINK },
+  ].map(({ y, damping, color }, i) => {
+    const hook = pin(`hook${i}`, -2.2, y);
+    const weight = pt(`weight${i}`, -1.2 + start, y, { mass, color, radius: 13 });
+    const [top, bottom] = [y + 0.6, y - 0.6];
+    const n = i + 1;
+    return {
+      particles: [hook, weight],
+      spring: springBetween(hook, weight, k, damping, 1),
+      parts: [
+        part(`C${n}`, 'capacitor', [0.2, top], [0.2, bottom], { capacitance: 1 / k, charge: start }),
+        part(`A${n}`, 'ammeter', [0.2, top], [1, top]),
+        ...(damping > 0
+          ? [part(`R${n}`, 'resistor', [1, top], [1.8, top], { resistance: damping })]
+          : wires(`t${n}`, [1, top], [1.8, top])),
+        part(`L${n}`, 'inductor', [1.8, top], [1.8, bottom], { inductance: mass }),
+        ...wires(`b${n}`, [0.2, bottom], [1.8, bottom]),
+      ],
+    };
+  });
+  return world({
+    particles: rows.flatMap((r) => r.particles),
+    springs: rows.map((r) => r.spring),
+    circuitParts: rows.flatMap((r) => r.parts),
+    settings: { ...NO_GRAVITY, maxTrailLength: 0 },
+  });
+}
