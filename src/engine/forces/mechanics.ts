@@ -1,126 +1,18 @@
-import type { Anchor, EntityIndex } from './links';
-import { computeBodyInertia } from './rigidBodyUtils';
-import type { Particle, RigidBody, Thruster, WorldState } from './types';
+import type { Anchor } from '../links';
+import { computeBodyInertia } from '../rigidBodyUtils';
+import type { Particle, RigidBody, Thruster } from '../types';
+import {
+  anchorSubscript,
+  formatNum,
+  pushLeverTorque,
+  targetSubscript,
+  wrapAngle,
+  type ForceLaw,
+} from './core';
 
-/**
- * 力の法則 (ForceLaw) の一覧。
- *
- * 新しい力を足すときは ForceLaw を 1 つ書いて FORCE_LAWS に加える。
- * 時間発展 (solver)・エネルギー・運動方程式の表示 (equations) はすべてこの一覧から作られる。
- */
+/** 力学: 重力・抵抗・万有引力・ばね・スラスター */
 
-const SOFTENING_SQ = 1e-4;
-
-export interface ForceContext {
-  world: WorldState;
-  entities: EntityIndex;
-  time: number;
-}
-
-export type ForceTarget =
-  | { kind: 'particle'; item: Particle }
-  | { kind: 'body'; item: RigidBody };
-
-/** 運動方程式の右辺に並ぶ項 (LaTeX) */
-export interface EquationTerms {
-  force: string[];
-  torque: string[];
-}
-
-export interface ForceLaw {
-  id: string;
-  /** 今のワールドでこの力が働いているか */
-  isActive(ctx: ForceContext): boolean;
-  /** 力とトルクを out に足し込む */
-  apply(ctx: ForceContext, out: ForceBuffer): void;
-  /** 位置エネルギー。保存力だけが持つ */
-  potential?(ctx: ForceContext): number;
-  /** potential が弾性エネルギーかどうか */
-  isElastic?: boolean;
-  /** 保存力に加えて減衰などの散逸を含むか */
-  isDissipative?(ctx: ForceContext): boolean;
-  /** target の運動方程式に現れる項を terms に加える */
-  describe(ctx: ForceContext, target: ForceTarget, terms: EquationTerms): void;
-}
-
-/** 質点と剛体に働く力・トルクの合計 */
-export class ForceBuffer {
-  readonly particleFx: Float64Array;
-  readonly particleFy: Float64Array;
-  readonly bodyFx: Float64Array;
-  readonly bodyFy: Float64Array;
-  readonly bodyTorque: Float64Array;
-
-  constructor(particleCount: number, bodyCount: number) {
-    this.particleFx = new Float64Array(particleCount);
-    this.particleFy = new Float64Array(particleCount);
-    this.bodyFx = new Float64Array(bodyCount);
-    this.bodyFy = new Float64Array(bodyCount);
-    this.bodyTorque = new Float64Array(bodyCount);
-  }
-
-  clear(): void {
-    this.particleFx.fill(0);
-    this.particleFy.fill(0);
-    this.bodyFx.fill(0);
-    this.bodyFy.fill(0);
-    this.bodyTorque.fill(0);
-  }
-
-  addToParticle(index: number, fx: number, fy: number): void {
-    this.particleFx[index] += fx;
-    this.particleFy[index] += fy;
-  }
-
-  addToBody(index: number, fx: number, fy: number, torque: number): void {
-    this.bodyFx[index] += fx;
-    this.bodyFy[index] += fy;
-    this.bodyTorque[index] += torque;
-  }
-
-  /** 接続点に力を加える。剛体では重心まわりのトルクも生じる */
-  addAt(anchor: Anchor, fx: number, fy: number): void {
-    if (anchor.kind === 'particle') {
-      this.addToParticle(anchor.index, fx, fy);
-    } else {
-      this.addToBody(anchor.index, fx, fy, anchor.rx * fy - anchor.ry * fx);
-    }
-  }
-}
-
-// --- 共通の小道具 ---
-
-export function formatNum(val: number): string {
-  const rounded = Math.round(val * 100) / 100;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
-}
-
-export function wrapAngle(rad: number): number {
-  return Math.atan2(Math.sin(rad), Math.cos(rad));
-}
-
-/** 数式の添字: 質点は 1、剛体は B_{1} */
-export function targetSubscript(target: ForceTarget): string {
-  return target.kind === 'particle' ? target.item.label : `B_{${target.item.label}}`;
-}
-
-export function anchorSubscript(anchor: Anchor): string {
-  return anchor.kind === 'particle' ? anchor.target.label : `B_{${anchor.target.label}}`;
-}
-
-/** 接続点の位置ベクトル。剛体では重心 r と区別して p と書く */
-function anchorLatex(anchor: Anchor, quantity: 'position' | 'velocity'): string {
-  const symbol = `\\mathbf{${anchor.kind === 'particle' ? 'r' : 'p'}}`;
-  const dotted = quantity === 'velocity' ? `\\dot{${symbol}}` : symbol;
-  return `${dotted}_{${anchorSubscript(anchor)}}`;
-}
-
-/** 重心から外れた点に力が加わるときのトルク項 */
-export function pushLeverTorque(terms: EquationTerms, anchor: Anchor, forceLatex: string): void {
-  if (anchor.kind === 'body' && Math.hypot(anchor.local.x, anchor.local.y) > 1e-3) {
-    terms.torque.push(`(\\mathbf{s} \\times ${forceLatex})`);
-  }
-}
+const GRAVITY_SOFTENING_SQ = 1e-4;
 
 export function getEffectiveThrusterForce(th: Thruster, simTime: number): number {
   switch (th.mode) {
@@ -180,6 +72,29 @@ const linearDrag: ForceLaw = {
   },
 };
 
+// --- 空気抵抗（速度の 2 乗に比例） ---
+
+const quadraticDrag: ForceLaw = {
+  id: 'quadratic-drag',
+  isActive: ({ world }) => world.settings.quadraticDrag > 0,
+  apply({ world }, out) {
+    const c = world.settings.quadraticDrag;
+    world.particles.forEach((p, i) => {
+      const k = -c * Math.hypot(p.vx, p.vy);
+      out.addToParticle(i, k * p.vx, k * p.vy);
+    });
+    world.bodies.forEach((b, i) => {
+      if (b.motionType !== 'dynamic') return;
+      const k = -c * Math.hypot(b.vx, b.vy);
+      out.addToBody(i, k * b.vx, k * b.vy, 0);
+    });
+  },
+  describe({ world }, target, terms) {
+    const v = `\\dot{\\mathbf{r}}_{${targetSubscript(target)}}`;
+    terms.force.push(`-${formatNum(world.settings.quadraticDrag)}|${v}|${v}`);
+  },
+};
+
 // --- 万有引力（質点どうし） ---
 
 const universalGravitation: ForceLaw = {
@@ -194,7 +109,7 @@ const universalGravitation: ForceLaw = {
         const b = particles[j];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const distSq = dx * dx + dy * dy + SOFTENING_SQ;
+        const distSq = dx * dx + dy * dy + GRAVITY_SOFTENING_SQ;
         const dist = Math.sqrt(distSq);
         const force = (settings.G * a.mass * b.mass) / distSq;
         const fx = force * (dx / dist);
@@ -213,7 +128,7 @@ const universalGravitation: ForceLaw = {
         const b = particles[j];
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        v -= (settings.G * a.mass * b.mass) / Math.sqrt(dx * dx + dy * dy + SOFTENING_SQ);
+        v -= (settings.G * a.mass * b.mass) / Math.sqrt(dx * dx + dy * dy + GRAVITY_SOFTENING_SQ);
       }
     }
     return v;
@@ -228,6 +143,13 @@ const universalGravitation: ForceLaw = {
 };
 
 // --- バネ・ダンパー ---
+
+/** 接続点の位置ベクトル。剛体では重心 r と区別して p と書く */
+function anchorLatex(anchor: Anchor, quantity: 'position' | 'velocity'): string {
+  const symbol = `\\mathbf{${anchor.kind === 'particle' ? 'r' : 'p'}}`;
+  const dotted = quantity === 'velocity' ? `\\dot{${symbol}}` : symbol;
+  return `${dotted}_{${anchorSubscript(anchor)}}`;
+}
 
 const springs: ForceLaw = {
   id: 'spring',
@@ -444,7 +366,7 @@ const thrusters: ForceLaw = {
   },
 };
 
-export const FORCE_LAWS: readonly ForceLaw[] = [
+export const MECHANICS_LAWS: readonly ForceLaw[] = [
   uniformGravity,
   linearDrag,
   universalGravitation,
@@ -452,19 +374,5 @@ export const FORCE_LAWS: readonly ForceLaw[] = [
   torsionSprings,
   hingeSprings,
   thrusters,
+  quadraticDrag,
 ];
-
-/** すべての力を合計する。out は呼び出し前の値を捨てて上書きされる */
-export function accumulateForces(ctx: ForceContext, out: ForceBuffer): void {
-  out.clear();
-  for (const law of FORCE_LAWS) {
-    if (law.isActive(ctx)) law.apply(ctx, out);
-  }
-}
-
-/** 系のエネルギーが力によって失われたり供給されたりするか */
-export function hasNonConservativeForce(ctx: ForceContext): boolean {
-  return FORCE_LAWS.some(
-    (law) => law.isActive(ctx) && (!law.potential || law.isDissipative?.(ctx) === true)
-  );
-}

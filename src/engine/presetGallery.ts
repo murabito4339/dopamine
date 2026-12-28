@@ -1,6 +1,8 @@
+import { createFieldSettings } from './fieldSettings';
 import { localToWorld } from './links';
 import type {
   BodyShape,
+  FieldSettings,
   Particle,
   RigidBody,
   Rod,
@@ -27,7 +29,9 @@ export type PresetCategory =
   | '曲線・放物運動'
   | '衝突・たくさんの玉'
   | '剛体・積み木'
-  | '機械・からくり';
+  | '機械・からくり'
+  | '電磁気学'
+  | '座標系';
 
 export interface PresetCamera {
   x: number;
@@ -64,7 +68,7 @@ const G0 = 9.8;
 /** 質点の見た目の半径 (px) → 物理半径 (m) */
 const PX = 1 / 130;
 
-const DEFAULT_SETTINGS: WorldSettings = {
+const DEFAULT_SETTINGS: Omit<WorldSettings, keyof FieldSettings> = {
   gravityY: G0,
   gravityEnabled: true,
   universalGravitationEnabled: false,
@@ -97,7 +101,7 @@ function world({ settings, ...parts }: WorldParts): WorldState {
     walls: [],
     curves: [],
     ...parts,
-    settings: { ...DEFAULT_SETTINGS, ...settings },
+    settings: { ...DEFAULT_SETTINGS, ...createFieldSettings(), ...settings },
   };
   w.particles.forEach((p, i) => (p.label = `${i + 1}`));
   w.bodies.forEach((b, i) => (b.label = `${i + 1}`));
@@ -1233,7 +1237,249 @@ function peaucellier(): WorldState {
   });
 }
 
+// --- 電磁気学 ---
+
+const POSITIVE = '#f87171';
+const NEGATIVE = '#60a5fa';
+
+function cyclotron(): WorldState {
+  // 速さが違っても、どの粒子も周期 2πm/(qB) で出発点に戻る
+  return world({
+    particles: [1, 2, 3, 4].map((v, i) =>
+      pt(`q${i}`, 0, -1.1, { vx: -v, charge: 1, color: COLORS[i], radius: 8 })
+    ),
+    settings: {
+      gravityEnabled: false,
+      coulombEnabled: false,
+      magneticField: 3.2,
+      maxTrailLength: 110,
+    },
+  });
+}
+
+function crossedFieldDrift(): WorldState {
+  return world({
+    particles: [
+      pt('plus', -2, 0.9, { charge: 1, color: POSITIVE }),
+      pt('heavy', -2, 0.1, { charge: 1, mass: 2.5, color: AMBER }),
+      pt('minus', -2, -0.8, { charge: -1, color: NEGATIVE }),
+    ],
+    settings: {
+      gravityEnabled: false,
+      coulombEnabled: false,
+      electricFieldY: 2,
+      magneticField: 5,
+      maxTrailLength: 420,
+    },
+  });
+}
+
+function rutherford(): WorldState {
+  const beam = Array.from({ length: 13 }, (_, i) => {
+    const b = (i - 6) * 0.13;
+    return pt(`a${i}`, -2.6, b, { vx: 3, charge: 0.04, color: COLORS[i % 6], radius: 5 });
+  });
+  const nucleus = pt('nucleus', 0, 0, {
+    isFixed: true,
+    charge: 20,
+    color: POSITIVE,
+    radius: 13,
+  });
+  return world({
+    particles: [nucleus, ...beam],
+    settings: { gravityEnabled: false, coulombK: 1.6, maxTrailLength: 320 },
+  });
+}
+
+function velocitySelector(): WorldState {
+  const E = 6;
+  const B = 3;
+  // v = E/B = 2 m/s の粒子だけが、電気力と磁気力がつり合って直進する
+  const speeds = [1.2, 1.6, 2, 2.4, 2.8];
+  const slit = 0.13;
+  return world({
+    particles: speeds.map((v, i) =>
+      pt(`v${i}`, -2, 0, { vx: v, charge: 1, mass: 3, color: COLORS[i], radius: 6 })
+    ),
+    walls: [
+      wall('w_up', 1.2, slit, 1.2, 1.5, 0, 0.9),
+      wall('w_down', 1.2, -slit, 1.2, -1.5, 0, 0.9),
+      // すき間の入口。外れた粒子が壁を伝って入り込むのを防ぐ
+      wall('w_lip_up', 0.75, slit, 1.2, slit, 0, 0.9),
+      wall('w_lip_down', 0.75, -slit, 1.2, -slit, 0, 0.9),
+      wall('w_top', -2.1, 1.5, 1.2, 1.5, 0, 0.9),
+      wall('w_bottom', -2.1, -1.5, 1.2, -1.5, 0, 0.9),
+    ],
+    settings: {
+      gravityEnabled: false,
+      coulombEnabled: false,
+      electricFieldY: E,
+      magneticField: B,
+      maxTrailLength: 260,
+    },
+  });
+}
+
+function chargedOrbit(): WorldState {
+  const k = 5;
+  const nucleusCharge = 20;
+  const q = 0.02; // 負電荷どうしの反発が無視できるくらい小さくする
+  const orbit = (id: string, r: number, direction: 1 | -1, speedRatio: number, color: string) =>
+    pt(id, r, 0, {
+      vy: direction * speedRatio * Math.sqrt((k * nucleusCharge * q) / r),
+      charge: -q,
+      color,
+      radius: 6,
+    });
+  return world({
+    particles: [
+      pt('core', 0, 0, { isFixed: true, charge: nucleusCharge, color: POSITIVE, radius: 14 }),
+      orbit('e1', 0.6, 1, 1, NEGATIVE),
+      orbit('e2', 1.15, -1, 1, SKY),
+      orbit('e3', 1.6, 1, 0.75, VIOLET),
+    ],
+    settings: { gravityEnabled: false, coulombK: k, maxTrailLength: 300 },
+  });
+}
+
+// --- 座標系 ---
+
+const rotatingFrame = (omega: number, viewFromInertial = false): FieldSettings['frame'] => ({
+  ...createFieldSettings().frame,
+  kind: 'rotating',
+  omega,
+  viewFromInertial,
+});
+
+function coriolisThrow(): WorldState {
+  // 回転台の中心から 6 方向へ投げる。慣性系では等速直線運動
+  return world({
+    particles: Array.from({ length: 6 }, (_, i) => {
+      const a = (i * Math.PI) / 3;
+      return pt(`b${i}`, 0, 0, {
+        vx: 0.3 * Math.cos(a),
+        vy: 0.3 * Math.sin(a),
+        color: COLORS[i],
+        radius: 7,
+      });
+    }),
+    settings: { gravityEnabled: false, maxTrailLength: 420, frame: rotatingFrame(0.9) },
+  });
+}
+
+function foucault(): WorldState {
+  const omega = 0.35;
+  const x0 = 1.6;
+  // 真上から見た振り子。中心へ引くばねで、小さな振れの復元力を表す
+  return world({
+    particles: [pin('center', 0, 0), pt('bob', x0, 0, { color: AMBER, radius: 11 })],
+    springs: [{ id: 's_bob', aId: 'center', bId: 'bob', k: 9.8, damping: 0, restLength: 0 }],
+    settings: { gravityEnabled: false, maxTrailLength: 500, frame: rotatingFrame(omega) },
+  });
+}
+
+function acceleratingTrain(): WorldState {
+  const hook = pin('hook', -0.7, 1.35);
+  const bob = pt('bob', -0.7, 0.25, { color: AMBER, radius: 11 });
+  return world({
+    particles: [hook, bob],
+    ropes: [{ id: 'rp_bob', aId: 'hook', bId: 'bob', length: 1.1 }],
+    bodies: [
+      body('b_ball', { kind: 'circle', radius: 0.13 }, 0.6, -0.57, { friction: 0.6 }),
+      body('b_box', { kind: 'rect', width: 0.34, height: 0.3 }, 1.2, -0.55, {
+        color: PINK,
+        friction: 0.6,
+      }),
+    ],
+    walls: [
+      wall('w_floor', -1.9, -0.7, 1.9, -0.7, 0, 0.6),
+      wall('w_roof', -1.9, 1.35, 1.9, 1.35, 0.3, 0),
+      wall('w_back', -1.9, -0.7, -1.9, 1.35, 0.3, 0),
+      wall('w_front', 1.9, -0.7, 1.9, 1.35, 0.3, 0),
+    ],
+    settings: {
+      airDrag: 0.12,
+      maxTrailLength: 120,
+      frame: { ...createFieldSettings().frame, kind: 'accelerating', accelX: 3, accelY: 0 },
+    },
+  });
+}
+
+function terminalVelocity(): WorldState {
+  return world({
+    particles: [0.25, 1, 4].map((mass, i) =>
+      pt(`m${i}`, (i - 1) * 0.9, 2.6, { mass, color: COLORS[i], radius: 6 + i * 4 })
+    ),
+    walls: [wall('w_ground', -2, -2.4, 2, -2.4, 0, 0.5)],
+    settings: { quadraticDrag: 1, maxTrailLength: 200 },
+  });
+}
+
 export const GALLERY_PRESETS: GalleryPreset[] = [
+  {
+    id: 'cyclotron',
+    name: 'サイクロトロン運動 (速くても周期は同じ)',
+    category: '電磁気学',
+    description: '一様な磁場の中を、速さの違う4つの電荷が回ります。速いほど円は大きくなりますが、周期 2πm/qB は同じなので同時に出発点へ戻ります。',
+    build: cyclotron,
+  },
+  {
+    id: 'exb-drift',
+    name: 'E×B ドリフト (直交する電場と磁場)',
+    category: '電磁気学',
+    description: '上向きの電場と手前向きの磁場。電荷の符号や質量が違っても、平均ではどれも同じ速さ E/B で右へ流れます。',
+    camera: { x: -0.6, y: 0, pixelsPerMeter: 130 },
+    build: crossedFieldDrift,
+  },
+  {
+    id: 'velocity-selector',
+    name: '速度選別器',
+    category: '電磁気学',
+    description: '電気力と磁気力がつり合うのは速さ v = E/B = 2 m/s のときだけ。その粒子 (緑) だけがまっすぐ進んですき間を通り抜けます。',
+    build: velocitySelector,
+  },
+  {
+    id: 'rutherford',
+    name: 'ラザフォード散乱',
+    category: '電磁気学',
+    description: '正の電荷のビームを重い原子核に当てます。中心近くを狙った粒子ほど大きく曲がり、正面の粒子ははね返されます。',
+    build: rutherford,
+  },
+  {
+    id: 'charged-orbit',
+    name: 'クーロン力でまわる負電荷',
+    category: '電磁気学',
+    description: '中心の正電荷に引かれて負電荷が回ります。距離の2乗に反比例する力なので、惑星と同じ円や楕円の軌道になります。',
+    build: chargedOrbit,
+  },
+  {
+    id: 'coriolis-throw',
+    name: '回転台から投げたボール (コリオリ力)',
+    category: '座標系',
+    description: '回転台の上で見ると、力を受けないボールが渦を描いて曲がります。右の「慣性系から見た姿で描く」を入れると、同じ動きが直線に見えます。',
+    build: coriolisThrow,
+  },
+  {
+    id: 'foucault',
+    name: 'フーコーの振り子 (真上から)',
+    category: '座標系',
+    description: '回転する地面から見ると、振り子の振れる面が少しずつ回り、花のような軌跡を描きます。地球の自転を示した有名な実験です。',
+    build: foucault,
+  },
+  {
+    id: 'accelerating-train',
+    name: '発進する電車の中',
+    category: '座標系',
+    description: '右へ加速する電車の中の系です。後ろ向きの慣性力でつり革は tanθ = A/g だけ傾き、ボールは後ろへ転がります。摩擦のある箱は動きません。',
+    build: acceleratingTrain,
+  },
+  {
+    id: 'terminal-velocity',
+    name: '終端速度 (重いほど速く落ちる)',
+    category: '曲線・放物運動',
+    description: '速度の2乗に比例する抵抗の中では、重力とつり合う速さ √(mg/c) で頭打ちになります。質量は左から 0.25・1・4 kg です。',
+    build: terminalVelocity,
+  },
   {
     id: 'pendulum-wave',
     name: 'ペンデュラムウェーブ (13連振り子)',

@@ -1,3 +1,5 @@
+import type { FrameKind } from '../engine/types';
+
 export type ToolType =
   | 'select'
   | 'particle'
@@ -15,6 +17,12 @@ export type ToolType =
   | 'thruster'
   | 'wall'
   | 'curve'
+  | 'charge-positive'
+  | 'charge-negative'
+  | 'charge-fixed-positive'
+  | 'charge-fixed-negative'
+  | 'electric-field'
+  | 'magnetic-field'
   | 'delete';
 
 export interface ToolMeta {
@@ -32,7 +40,16 @@ export interface ToolGroup {
   tools: ToolMeta[];
 }
 
-export const TOOL_GROUPS: ToolGroup[] = [
+/** 物理の分野。パレットの大見出しになる */
+export interface ToolField {
+  title: string;
+  /** 大見出しの色 (Tailwind のクラス) */
+  accent: string;
+  groups: ToolGroup[];
+}
+
+/** どの分野でも使う操作 */
+const COMMON_GROUPS: ToolGroup[] = [
   {
     title: '操作',
     tools: [
@@ -50,6 +67,9 @@ export const TOOL_GROUPS: ToolGroup[] = [
       },
     ],
   },
+];
+
+const MECHANICS_GROUPS: ToolGroup[] = [
   {
     title: '質点',
     tools: [
@@ -97,8 +117,68 @@ export const TOOL_GROUPS: ToolGroup[] = [
   },
 ];
 
+const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
+  {
+    title: '電荷',
+    tools: [
+      { id: 'charge-positive', label: '正電荷', glyph: '⊕', hint: 'クリックで自由に動く正電荷 (+1 C) を配置' },
+      { id: 'charge-negative', label: '負電荷', glyph: '⊖', hint: 'クリックで自由に動く負電荷 (−1 C) を配置' },
+      { id: 'charge-fixed-positive', label: '固定＋', glyph: '⊞', hint: 'クリックで動かない正電荷 (+1 C) を配置' },
+      { id: 'charge-fixed-negative', label: '固定−', glyph: '⊟', hint: 'クリックで動かない負電荷 (−1 C) を配置' },
+    ],
+  },
+  {
+    title: '場',
+    tools: [
+      {
+        id: 'electric-field',
+        label: '電場',
+        glyph: '⇉',
+        hint: 'ドラッグした向きと長さで一様な電場 E を設定 ／ クリックだけで解除',
+      },
+      {
+        id: 'magnetic-field',
+        label: '磁場',
+        glyph: '⊙',
+        hint: '上へドラッグで手前向き ⊙、下へドラッグで奥向き ⊗ の一様な磁場 B を設定 ／ クリックだけで解除',
+      },
+    ],
+  },
+];
+
+export const TOOL_FIELDS: ToolField[] = [
+  { title: '力学', accent: 'text-sky-300', groups: MECHANICS_GROUPS },
+  { title: '電磁気学', accent: 'text-amber-300', groups: ELECTROMAGNETISM_GROUPS },
+];
+
+export const COMMON_TOOL_GROUPS = COMMON_GROUPS;
+
+/** 座標系の選択肢。ツールではなくワールドの設定を切り替える */
+export const FRAME_OPTIONS: { kind: FrameKind; label: string; glyph: string; hint: string }[] = [
+  {
+    kind: 'inertial',
+    label: '慣性系',
+    glyph: '┼',
+    hint: '静止または等速直線運動する座標系。見かけの力は現れない',
+  },
+  {
+    kind: 'rotating',
+    label: '回転系',
+    glyph: '↻',
+    hint: '原点のまわりに角速度 Ω で回る座標系。遠心力とコリオリ力が現れる',
+  },
+  {
+    kind: 'accelerating',
+    label: '加速系',
+    glyph: '⇥',
+    hint: '加速度 A で並進する座標系（発進する電車など）。慣性力 −mA が現れる',
+  },
+];
+
 const TOOL_MAP = new Map<ToolType, ToolMeta>(
-  TOOL_GROUPS.flatMap((g) => g.tools).map((t) => [t.id, t])
+  [...COMMON_GROUPS, ...TOOL_FIELDS.flatMap((field) => field.groups)]
+    .flatMap((g) => g.tools)
+    .map((t) => [t.id, t])
 );
 
 export function getToolMeta(id: ToolType): ToolMeta {

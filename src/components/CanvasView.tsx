@@ -30,7 +30,9 @@ import type {
   WorldState,
 } from '../engine/types';
 import {
+  CHARGE_COLORS,
   drawWorld,
+  getViewRotation,
   screenToWorld,
   worldToScreen,
   type Camera,
@@ -60,12 +62,29 @@ interface CanvasViewProps {
     showTrails: boolean;
     showVectors: boolean;
     showLabels: boolean;
+    showFields: boolean;
   };
   onWorldMutated: () => void;
 }
 
 /** 剛体の重心に接続点を吸着させる距離 (px) */
 const CENTER_SNAP_PX = 10;
+
+/** 電場・磁場ツールで、1 m のドラッグが表す強さ */
+const E_FIELD_PER_METER = 4;
+const B_FIELD_PER_METER = 2;
+/** これより短いドラッグは「クリック」とみなして場を解除する (m) */
+const FIELD_CLICK_DISTANCE = 0.05;
+
+/** 質点を置くツールごとの設定 */
+const PARTICLE_TOOLS: Partial<Record<ToolType, { isFixed: boolean; charge: number }>> = {
+  particle: { isFixed: false, charge: 0 },
+  fixed: { isFixed: true, charge: 0 },
+  'charge-positive': { isFixed: false, charge: 1 },
+  'charge-negative': { isFixed: false, charge: -1 },
+  'charge-fixed-positive': { isFixed: true, charge: 1 },
+  'charge-fixed-negative': { isFixed: true, charge: -1 },
+};
 
 const PALETTE = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#fb7185'];
 
@@ -176,6 +195,11 @@ export function CanvasView({
     currentWorld: Vec2;
   } | null>(null);
 
+  const fieldDrawingRef = useRef<{
+    type: 'electric-field' | 'magnetic-field';
+    start: Vec2;
+  } | null>(null);
+
   const wallDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
 
   const [cursorClass, setCursorClass] = useState('cursor-crosshair');
@@ -205,6 +229,7 @@ export function CanvasView({
     chainStepRef.current = null;
     hingeConnectingRef.current = null;
     thrusterConnectingRef.current = null;
+    fieldDrawingRef.current = null;
     setChainCount(0);
 
     if (activeTool === 'select') setCursorClass('cursor-grab');
@@ -311,6 +336,8 @@ export function CanvasView({
           }
         }
       }
+
+      cameraRef.current.rotation = getViewRotation(world);
 
       const ctx = canvas.getContext('2d');
       if (ctx) {
@@ -647,6 +674,27 @@ export function CanvasView({
     return String(maxNum + 1);
   };
 
+  /** 電場・磁場ツールのドラッグ量を場の強さに反映する */
+  const applyFieldDrag = (worldPos: Vec2) => {
+    const drag = fieldDrawingRef.current;
+    if (!drag) return;
+    const { settings } = worldRef.current;
+    const dx = worldPos.x - drag.start.x;
+    const dy = worldPos.y - drag.start.y;
+    const isClick = Math.hypot(dx, dy) < FIELD_CLICK_DISTANCE;
+    const quantize = (v: number) => (isClick ? 0 : Math.round(v * 10) / 10);
+    if (drag.type === 'electric-field') {
+      settings.electricFieldX = quantize(dx * E_FIELD_PER_METER);
+      settings.electricFieldY = quantize(dy * E_FIELD_PER_METER);
+    } else {
+      // 回転した視点でも画面の上下で決まるよう、画面上の縦の移動量を使う
+      const rotation = cameraRef.current.rotation ?? 0;
+      const screenDy = dx * Math.sin(rotation) + dy * Math.cos(rotation);
+      settings.magneticField = quantize(screenDy * B_FIELD_PER_METER);
+    }
+    onWorldMutated();
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const screen = getLocalScreen(e);
@@ -656,12 +704,13 @@ export function CanvasView({
     const hitB = hitP ? null : hitTestBody(worldPos.x, worldPos.y);
     const world = worldRef.current;
 
-    if (activeTool === 'particle' || activeTool === 'fixed') {
+    const particleTool = PARTICLE_TOOLS[activeTool];
+    if (particleTool) {
       if (hitP) {
         onSelect({ kind: 'particle', id: hitP.id });
         return;
       }
-      const isFixed = activeTool === 'fixed';
+      const { isFixed, charge } = particleTool;
       const newP: Particle = {
         id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         label: nextParticleLabel(),
@@ -670,9 +719,17 @@ export function CanvasView({
         vx: 0,
         vy: 0,
         mass: 1.0,
+        ...(charge !== 0 && { charge }),
         isFixed,
-        color: isFixed ? '#94a3b8' : PALETTE[world.particles.length % PALETTE.length],
-        radius: isFixed ? 6 : 10,
+        color:
+          charge !== 0
+            ? charge > 0
+              ? CHARGE_COLORS.positive
+              : CHARGE_COLORS.negative
+            : isFixed
+              ? '#94a3b8'
+              : PALETTE[world.particles.length % PALETTE.length],
+        radius: isFixed && charge === 0 ? 6 : 10,
         trail: [],
       };
       world.particles.push(newP);
@@ -914,6 +971,11 @@ export function CanvasView({
       return;
     }
 
+    if (activeTool === 'electric-field' || activeTool === 'magnetic-field') {
+      fieldDrawingRef.current = { type: activeTool, start: worldPos };
+      return;
+    }
+
     if (activeTool === 'wall') {
       wallDrawingRef.current = { start: worldPos, end: worldPos };
       return;
@@ -1024,6 +1086,11 @@ export function CanvasView({
 
     if (thrusterConnectingRef.current) {
       thrusterConnectingRef.current.currentWorld = worldPos;
+      return;
+    }
+
+    if (fieldDrawingRef.current) {
+      applyFieldDrag(worldPos);
       return;
     }
 
@@ -1203,6 +1270,11 @@ export function CanvasView({
       world.thrusters.push(newTh);
       onSelect({ kind: 'thruster', id: newTh.id });
       onWorldMutated();
+    }
+
+    if (fieldDrawingRef.current) {
+      applyFieldDrag(worldPos);
+      fieldDrawingRef.current = null;
     }
 
     if (wallDrawingRef.current) {

@@ -3,6 +3,11 @@ export interface Vec2 {
   y: number;
 }
 
+/** 軌跡の点。a は記録した時点での回転系の回転角 (rad) */
+export interface TrailPoint extends Vec2 {
+  a?: number;
+}
+
 export interface Particle {
   id: string;
   label: string;
@@ -11,10 +16,12 @@ export interface Particle {
   vx: number;
   vy: number;
   mass: number;
+  /** 電荷 (C)。省略時は 0 */
+  charge?: number;
   isFixed: boolean;
   color: string;
   radius: number;
-  trail: Vec2[];
+  trail: TrailPoint[];
 }
 
 export type BodyShape =
@@ -46,11 +53,13 @@ export interface RigidBody {
   vy: number;
   omega: number; // rad/s
   mass: number;
+  /** 電荷 (C)。省略時は 0 */
+  charge?: number;
   restitution: number;
   friction: number;
   color: string;
   kinematic: KinematicMotion;
-  trail: Vec2[];
+  trail: TrailPoint[];
 }
 
 /**
@@ -171,7 +180,34 @@ export interface WallCurve {
   color: string;
 }
 
-export interface WorldSettings {
+/** 運動方程式を立てる座標系: 慣性系・回転系・並進加速系 */
+export type FrameKind = 'inertial' | 'rotating' | 'accelerating';
+
+export interface ReferenceFrame {
+  kind: FrameKind;
+  /** 回転系の角速度 Ω (rad/s、反時計回りが正)。回転軸は原点 */
+  omega: number;
+  /** 並進加速系の加速度 A (m/s^2) */
+  accelX: number;
+  accelY: number;
+  /** 回転系での計算結果を、外の慣性系から見た姿で描く */
+  viewFromInertial: boolean;
+}
+
+export interface FieldSettings {
+  /** 速度の 2 乗に比例する抵抗の係数 (kg/m) */
+  quadraticDrag: number;
+  /** 一様な電場 (V/m) */
+  electricFieldX: number;
+  electricFieldY: number;
+  /** 一様な磁場 (T)。紙面に垂直で、手前向きが正 */
+  magneticField: number;
+  coulombEnabled: boolean;
+  coulombK: number;
+  frame: ReferenceFrame;
+}
+
+export interface WorldSettings extends FieldSettings {
   gravityY: number;
   gravityEnabled: boolean;
   universalGravitationEnabled: boolean;
@@ -186,6 +222,8 @@ export interface WorldSettings {
 
 export interface WorldState {
   time: number;
+  /** 慣性系に対する回転系の回転角 (rad)。省略時は 0 */
+  frameAngle?: number;
   particles: Particle[];
   bodies: RigidBody[];
   springs: Spring[];

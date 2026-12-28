@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { PRESET_CATEGORIES, type PresetMeta } from '../engine/presets';
+import { PRESET_CATEGORIES, PRESET_CATEGORY_LABELS, type PresetMeta } from '../engine/presets';
 
-export type RenderFlagKey = 'showGrid' | 'showTrails' | 'showVectors' | 'showLabels';
+export type RenderFlagKey = 'showGrid' | 'showTrails' | 'showVectors' | 'showLabels' | 'showFields';
 
 interface ToolBarProps {
   isPlaying: boolean;
@@ -23,6 +23,7 @@ const VIEW_OPTIONS: { key: RenderFlagKey; label: string }[] = [
   { key: 'showTrails', label: '軌跡' },
   { key: 'showVectors', label: '速度ベクトル' },
   { key: 'showLabels', label: 'ラベル' },
+  { key: 'showFields', label: '電場・磁場・座標系' },
 ];
 
 /** 上部ヘッダー：プリセット / 再生操作 / 表示 / ファイル */
@@ -67,7 +68,7 @@ export function ToolBar({
             className="min-w-0 rounded-md border border-white/15 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-sky-400"
           >
             {PRESET_CATEGORIES.map((category) => (
-              <optgroup key={category} label={category}>
+              <optgroup key={category} label={PRESET_CATEGORY_LABELS[category]}>
                 {presets
                   .filter((p) => p.category === category)
                   .map((p) => (

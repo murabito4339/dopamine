@@ -1,4 +1,4 @@
-import type { MutableRefObject } from 'react';
+import type { MutableRefObject, ReactNode } from 'react';
 import {
   CURVE_KIND_META,
   createDefaultCurveSpec,
@@ -72,6 +72,7 @@ export function Inspector({
 }: InspectorProps) {
   const world = worldRef.current;
   const { settings } = world;
+  const { frame } = settings;
 
   const particle =
     selection?.kind === 'particle'
@@ -354,6 +355,15 @@ export function Inspector({
                   onMutateWorld();
                 }}
               />
+              <NumberField
+                label="電荷 q (C)"
+                value={particle.charge ?? 0}
+                step={0.5}
+                onChange={(v) => {
+                  particle.charge = v;
+                  onMutateWorld();
+                }}
+              />
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-slate-400">カラー</span>
                 <input
@@ -539,6 +549,15 @@ export function Inspector({
                 disabled={body.motionType !== 'dynamic'}
                 onChange={(v) => {
                   body.mass = Math.max(0.1, v);
+                  onMutateWorld();
+                }}
+              />
+              <NumberField
+                label="電荷 q (C)"
+                value={body.charge ?? 0}
+                step={0.5}
+                onChange={(v) => {
+                  body.charge = v;
                   onMutateWorld();
                 }}
               />
@@ -1200,10 +1219,74 @@ export function Inspector({
         )}
       </section>
 
-      {/* 環境設定 */}
-      <section className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-3">
-        <h2 className="font-semibold text-slate-100">環境設定（場・衝突・精度）</h2>
+      {/* 環境設定（左のツールと同じ分野分け） */}
+      <EnvironmentSection title="座標系" accent="text-emerald-300">
+        {frame.kind === 'inertial' && (
+          <p className="leading-relaxed text-slate-400">
+            慣性系です。見かけの力は現れません。左のリストで回転系・加速系に切り替えられます。
+          </p>
+        )}
+        {frame.kind === 'rotating' && (
+          <>
+            <p className="leading-relaxed text-slate-400">
+              原点を軸に回る系です。遠心力とコリオリ力が加わります。
+            </p>
+            <SliderField
+              label="角速度 Ω (正: 反時計回り)"
+              value={frame.omega}
+              min={-5}
+              max={5}
+              step={0.05}
+              unit="rad/s"
+              onChange={(v) => {
+                frame.omega = v;
+                onMutateWorld();
+              }}
+            />
+            <label className="flex cursor-pointer items-center justify-between">
+              <span>慣性系から見た姿で描く</span>
+              <input
+                type="checkbox"
+                checked={frame.viewFromInertial}
+                onChange={(e) => {
+                  frame.viewFromInertial = e.target.checked;
+                  onMutateWorld();
+                }}
+                className="accent-emerald-400"
+              />
+            </label>
+          </>
+        )}
+        {frame.kind === 'accelerating' && (
+          <>
+            <p className="leading-relaxed text-slate-400">
+              加速度 A で動く乗り物の中の系です。すべての物体に慣性力 −mA が加わります。
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberField
+                label="加速度 Ax (m/s²)"
+                value={frame.accelX}
+                step={0.5}
+                onChange={(v) => {
+                  frame.accelX = v;
+                  onMutateWorld();
+                }}
+              />
+              <NumberField
+                label="加速度 Ay (m/s²)"
+                value={frame.accelY}
+                step={0.5}
+                onChange={(v) => {
+                  frame.accelY = v;
+                  onMutateWorld();
+                }}
+              />
+            </div>
+          </>
+        )}
+      </EnvironmentSection>
 
+      <EnvironmentSection title="力学" accent="text-sky-300">
         <label className="flex cursor-pointer items-center justify-between">
           <span>一様重力 (下向き)</span>
           <input
@@ -1307,7 +1390,7 @@ export function Inspector({
 
         <div className="space-y-2.5 border-t border-white/10 pt-2">
           <SliderField
-            label="空気抵抗"
+            label="空気抵抗 (速度に比例)"
             value={settings.airDrag}
             min={0}
             max={2}
@@ -1319,32 +1402,129 @@ export function Inspector({
             }}
           />
           <SliderField
-            label="軌跡の長さ"
-            value={settings.maxTrailLength}
+            label="空気抵抗 (速度の2乗に比例)"
+            value={settings.quadraticDrag}
             min={0}
-            max={500}
-            step={20}
-            unit="点"
+            max={2}
+            step={0.02}
+            unit="kg/m"
             onChange={(v) => {
-              settings.maxTrailLength = v;
-              onMutateWorld();
-            }}
-          />
-          <SliderField
-            label="サブステップ数"
-            value={settings.substeps}
-            min={4}
-            max={40}
-            step={2}
-            unit="回"
-            onChange={(v) => {
-              settings.substeps = Math.round(v);
+              settings.quadraticDrag = v;
               onMutateWorld();
             }}
           />
         </div>
-      </section>
+      </EnvironmentSection>
+
+      <EnvironmentSection title="電磁気学" accent="text-amber-300">
+        <div className="grid grid-cols-2 gap-2">
+          <NumberField
+            label="電場 Ex (V/m)"
+            value={settings.electricFieldX}
+            step={0.5}
+            onChange={(v) => {
+              settings.electricFieldX = v;
+              onMutateWorld();
+            }}
+          />
+          <NumberField
+            label="電場 Ey (V/m)"
+            value={settings.electricFieldY}
+            step={0.5}
+            onChange={(v) => {
+              settings.electricFieldY = v;
+              onMutateWorld();
+            }}
+          />
+        </div>
+        <SliderField
+          label="磁場 B (正: 手前向き ⊙ ／ 負: 奥向き ⊗)"
+          value={settings.magneticField}
+          min={-8}
+          max={8}
+          step={0.1}
+          unit="T"
+          onChange={(v) => {
+            settings.magneticField = v;
+            onMutateWorld();
+          }}
+        />
+        <div className="border-t border-white/10 pt-2">
+          <label className="flex cursor-pointer items-center justify-between">
+            <span>電荷どうしのクーロン力</span>
+            <input
+              type="checkbox"
+              checked={settings.coulombEnabled}
+              onChange={(e) => {
+                settings.coulombEnabled = e.target.checked;
+                onMutateWorld();
+              }}
+              className="accent-sky-400"
+            />
+          </label>
+          {settings.coulombEnabled && (
+            <div className="mt-2">
+              <SliderField
+                label="クーロン定数 k"
+                value={settings.coulombK}
+                min={0}
+                max={20}
+                step={0.1}
+                unit="N·m²/C²"
+                onChange={(v) => {
+                  settings.coulombK = v;
+                  onMutateWorld();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </EnvironmentSection>
+
+      <EnvironmentSection title="計算と表示" accent="text-slate-100">
+        <SliderField
+          label="軌跡の長さ"
+          value={settings.maxTrailLength}
+          min={0}
+          max={500}
+          step={20}
+          unit="点"
+          onChange={(v) => {
+            settings.maxTrailLength = v;
+            onMutateWorld();
+          }}
+        />
+        <SliderField
+          label="サブステップ数"
+          value={settings.substeps}
+          min={4}
+          max={40}
+          step={2}
+          unit="回"
+          onChange={(v) => {
+            settings.substeps = Math.round(v);
+            onMutateWorld();
+          }}
+        />
+      </EnvironmentSection>
     </div>
+  );
+}
+
+function EnvironmentSection({
+  title,
+  accent,
+  children,
+}: {
+  title: string;
+  accent: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-3">
+      <h2 className={`font-semibold ${accent}`}>環境設定：{title}</h2>
+      {children}
+    </section>
   );
 }
 

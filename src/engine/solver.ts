@@ -3,7 +3,7 @@ import { buildPointConstraints, solvePointConstraint } from './constraints';
 import { accumulateForces, ForceBuffer } from './forces';
 import { EntityIndex } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
-import type { Particle, Vec2, WorldState } from './types';
+import type { Particle, TrailPoint, Vec2, WorldState } from './types';
 
 const CONSTRAINT_ITERATIONS = 6;
 const HINGE_ITERATIONS = 8;
@@ -181,6 +181,30 @@ function resolveRailConstraint(
   p.vy = newVt * tangent.y;
 }
 
+/**
+ * 力積による速度変化。速度に垂直な力 (gyration) があるときは、
+ * 半分加速 → 速度を回転 → 半分加速 の順に行い、回転で速さが変わらないようにする（Boris 法）。
+ */
+function kickVelocity(
+  target: { vx: number; vy: number },
+  dvx: number,
+  dvy: number,
+  gyration: number,
+  dt: number
+): void {
+  if (gyration === 0) {
+    target.vx += dvx;
+    target.vy += dvy;
+    return;
+  }
+  const cos = Math.cos(gyration * dt);
+  const sin = Math.sin(gyration * dt);
+  const vx = target.vx + dvx / 2;
+  const vy = target.vy + dvy / 2;
+  target.vx = vx * cos + vy * sin + dvx / 2;
+  target.vy = -vx * sin + vy * cos + dvy / 2;
+}
+
 export function stepPhysics(world: WorldState, rawDt: number): void {
   const dt = Math.min(Math.max(rawDt, 0), 1 / 30);
   if (dt <= 0) return;
@@ -223,7 +247,7 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
       }
     }
 
-    // 2. すべての力を合計 (forces.ts の FORCE_LAWS)
+    // 2. すべての力を合計 (forces/ の FORCE_LAWS)
     accumulateForces({ world, entities, time: simTime }, forces);
 
     // 3. Symplectic Euler: 速度を更新してから位置を更新
@@ -231,8 +255,13 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
       const p = particles[i];
       if (!p.isFixed) {
         const invMass = p.mass > 0 ? 1 / p.mass : 0;
-        p.vx += forces.particleFx[i] * invMass * subDt;
-        p.vy += forces.particleFy[i] * invMass * subDt;
+        kickVelocity(
+          p,
+          forces.particleFx[i] * invMass * subDt,
+          forces.particleFy[i] * invMass * subDt,
+          forces.particleGyration[i],
+          subDt
+        );
         p.x += p.vx * subDt;
         p.y += p.vy * subDt;
       }
@@ -242,8 +271,13 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];
       if (b.motionType === 'dynamic' && b.mass > 0) {
-        b.vx += (forces.bodyFx[i] / b.mass) * subDt;
-        b.vy += (forces.bodyFy[i] / b.mass) * subDt;
+        kickVelocity(
+          b,
+          (forces.bodyFx[i] / b.mass) * subDt,
+          (forces.bodyFy[i] / b.mass) * subDt,
+          forces.bodyGyration[i],
+          subDt
+        );
         b.omega += forces.bodyTorque[i] * invInertias[i] * subDt;
       }
       if (b.motionType !== 'static') {
@@ -435,17 +469,21 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
   }
 
   world.time += dt;
+  const isRotating = settings.frame.kind === 'rotating';
+  if (isRotating) world.frameAngle = (world.frameAngle ?? 0) + settings.frame.omega * dt;
+  const trailPoint = ({ x, y }: Vec2): TrailPoint =>
+    isRotating ? { x, y, a: world.frameAngle } : { x, y };
 
   // 8. 軌跡の記録
   if (settings.maxTrailLength > 0) {
     for (const p of particles) {
       if (p.isFixed) continue;
-      p.trail.push({ x: p.x, y: p.y });
+      p.trail.push(trailPoint(p));
       if (p.trail.length > settings.maxTrailLength) p.trail.shift();
     }
     for (const b of bodies) {
       if (b.motionType === 'static') continue;
-      b.trail.push({ x: b.x, y: b.y });
+      b.trail.push(trailPoint(b));
       if (b.trail.length > settings.maxTrailLength) b.trail.shift();
     }
   }

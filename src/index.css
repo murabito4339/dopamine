@@ -13,3 +13,9 @@ body,
   overflow: hidden;
   user-select: none;
 }
+
+/* 左右のパネルのスクロールバーを細く、暗い配色に合わせる */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 transparent;
+}

@@ -1,4 +1,5 @@
 import { generateCurvePoints } from './curveUtils';
+import { createFieldSettings } from './fieldSettings';
 import { GALLERY_PRESETS, type PresetCategory, type PresetMeta } from './presetGallery';
 import type { CurveSpec, Particle, Rod, WorldState } from './types';
 
@@ -168,7 +169,22 @@ export const PRESET_CATEGORIES: PresetCategory[] = [
   '曲線・放物運動',
   '衝突・たくさんの玉',
   '機械・からくり',
+  '電磁気学',
+  '座標系',
 ];
+
+/** プリセット一覧の見出し。左のツールと同じ分野名を付ける */
+export const PRESET_CATEGORY_LABELS: Record<PresetCategory, string> = {
+  '剛体・積み木': '力学 ｜ 剛体・積み木',
+  '振り子・カオス': '力学 ｜ 振り子・カオス',
+  'ばね・波': '力学 ｜ ばね・波',
+  '宇宙・天体': '力学 ｜ 宇宙・天体',
+  '曲線・放物運動': '力学 ｜ 曲線・放物運動',
+  '衝突・たくさんの玉': '力学 ｜ 衝突・たくさんの玉',
+  '機械・からくり': '力学 ｜ 機械・からくり',
+  電磁気学: '電磁気学 ｜ 荷電粒子',
+  座標系: '座標系 ｜ 回転系・加速系',
+};
 
 export const PRESETS: PresetMeta[] = [...BASIC_PRESETS, ...GALLERY_PRESETS];
 
@@ -230,6 +246,7 @@ const linkO2y = 0.2;
 const cradle = createNewtonsCradle();
 
 const baseSettings = {
+  ...createFieldSettings(),
   gravityY: 9.8,
   gravityEnabled: true,
   universalGravitationEnabled: false,

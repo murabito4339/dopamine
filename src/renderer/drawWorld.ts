@@ -2,12 +2,29 @@ import { getParticlePhysicalRadius } from '../engine/collision';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import { getEffectiveThrusterForce } from '../engine/forces';
 import { EntityIndex } from '../engine/links';
-import type { CurveMode, Particle, RigidBody, Vec2, WorldState } from '../engine/types';
+import type { CurveMode, Particle, RigidBody, TrailPoint, Vec2, WorldState } from '../engine/types';
 
 export interface Camera {
   x: number;
   y: number;
   pixelsPerMeter: number;
+  /** ワールドを原点まわりに回して描く角度 (rad)。回転系を慣性系から見るときに使う */
+  rotation?: number;
+}
+
+export const CHARGE_COLORS = { positive: '#f87171', negative: '#60a5fa' };
+
+/** 「慣性系から見る」が有効な回転系では、座標系の回転角だけ視点を回す */
+export function getViewRotation(world: WorldState): number {
+  const { frame } = world.settings;
+  return frame.kind === 'rotating' && frame.viewFromInertial ? (world.frameAngle ?? 0) : 0;
+}
+
+function rotate(x: number, y: number, angle: number): Vec2 {
+  if (angle === 0) return { x, y };
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return { x: x * cos - y * sin, y: x * sin + y * cos };
 }
 
 export interface RenderOptions {
@@ -15,6 +32,7 @@ export interface RenderOptions {
   showTrails: boolean;
   showVectors: boolean;
   showLabels: boolean;
+  showFields: boolean;
   selectedParticleId: string | null;
   selectedBodyId: string | null;
   selectedWallId: string | null;
@@ -51,9 +69,10 @@ export function worldToScreen(
   width: number,
   height: number
 ): Vec2 {
+  const v = rotate(wx, wy, cam.rotation ?? 0);
   return {
-    x: width / 2 + (wx - cam.x) * cam.pixelsPerMeter,
-    y: height / 2 - (wy - cam.y) * cam.pixelsPerMeter,
+    x: width / 2 + (v.x - cam.x) * cam.pixelsPerMeter,
+    y: height / 2 - (v.y - cam.y) * cam.pixelsPerMeter,
   };
 }
 
@@ -64,18 +83,21 @@ export function screenToWorld(
   width: number,
   height: number
 ): Vec2 {
-  return {
-    x: cam.x + (sx - width / 2) / cam.pixelsPerMeter,
-    y: cam.y - (sy - height / 2) / cam.pixelsPerMeter,
-  };
+  return rotate(
+    cam.x + (sx - width / 2) / cam.pixelsPerMeter,
+    cam.y - (sy - height / 2) / cam.pixelsPerMeter,
+    -(cam.rotation ?? 0)
+  );
 }
 
 function drawGrid(
   ctx: CanvasRenderingContext2D,
-  cam: Camera,
+  worldCam: Camera,
   width: number,
   height: number
 ): void {
+  // 格子は画面に固定した座標系（視点が慣性系なら慣性系）のもの
+  const cam = { ...worldCam, rotation: 0 };
   const stepMeters = cam.pixelsPerMeter >= 180 ? 0.5 : cam.pixelsPerMeter >= 65 ? 1 : 2;
   const topLeft = screenToWorld(0, 0, cam, width, height);
   const bottomRight = screenToWorld(width, height, cam, width, height);
@@ -109,7 +131,7 @@ function drawGrid(
 
 function drawTrail(
   ctx: CanvasRenderingContext2D,
-  trail: Vec2[],
+  trail: TrailPoint[],
   color: string,
   cam: Camera,
   width: number,
@@ -121,11 +143,16 @@ function drawTrail(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
+  // 慣性系から見るときは、各点を記録した時点の回転角で戻す
+  const isRotated = (cam.rotation ?? 0) !== 0;
+  const toScreen = (pt: TrailPoint) =>
+    worldToScreen(pt.x, pt.y, isRotated ? { ...cam, rotation: pt.a ?? 0 } : cam, width, height);
+
   const n = trail.length;
   for (let i = 1; i < n; i++) {
     const t = i / n;
-    const p0 = worldToScreen(trail[i - 1].x, trail[i - 1].y, cam, width, height);
-    const p1 = worldToScreen(trail[i].x, trail[i].y, cam, width, height);
+    const p0 = toScreen(trail[i - 1]);
+    const p1 = toScreen(trail[i]);
 
     ctx.strokeStyle = color;
     ctx.globalAlpha = t * 0.55;
@@ -212,6 +239,142 @@ function drawSaggingRope(
   ctx.restore();
 }
 
+/** 剛体の電荷を示す丸い印 */
+function drawChargeBadge(ctx: CanvasRenderingContext2D, x: number, y: number, charge: number): void {
+  ctx.fillStyle = charge > 0 ? CHARGE_COLORS.positive : CHARGE_COLORS.negative;
+  ctx.beginPath();
+  ctx.arc(x, y, 7, 0, Math.PI * 2);
+  ctx.fill();
+  drawChargeSign(ctx, x, y, 7, charge);
+}
+
+/** 半径 r の円の中に + または − を描く */
+function drawChargeSign(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  charge: number
+): void {
+  const arm = r * 0.55;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = Math.max(1.6, r * 0.2);
+  ctx.beginPath();
+  ctx.moveTo(x - arm, y);
+  ctx.lineTo(x + arm, y);
+  if (charge > 0) {
+    ctx.moveTo(x, y - arm);
+    ctx.lineTo(x, y + arm);
+  }
+  ctx.stroke();
+}
+
+const FIELD_SPACING_PX = 92;
+
+/** 一様な電場（矢印）・磁場（⊙⊗）・回転軸と、その値の一覧 */
+function drawFields(
+  ctx: CanvasRenderingContext2D,
+  world: WorldState,
+  cam: Camera,
+  width: number,
+  height: number
+): void {
+  const { electricFieldX, electricFieldY, magneticField, frame } = world.settings;
+  const strength = Math.hypot(electricFieldX, electricFieldY);
+  const legend: { text: string; color: string }[] = [];
+
+  ctx.save();
+  if (strength > 0) {
+    const e = rotate(electricFieldX, electricFieldY, cam.rotation ?? 0);
+    const len = Math.min(44, 16 + strength * 3.5);
+    const ux = (e.x / strength) * len;
+    const uy = (-e.y / strength) * len;
+    ctx.globalAlpha = 0.32;
+    for (let x = FIELD_SPACING_PX / 2; x < width; x += FIELD_SPACING_PX) {
+      for (let y = FIELD_SPACING_PX / 2; y < height; y += FIELD_SPACING_PX) {
+        drawArrow(ctx, x - ux / 2, y - uy / 2, x + ux / 2, y + uy / 2, '#fbbf24', 1.4);
+      }
+    }
+    legend.push({ text: `電場 E = ${strength.toFixed(1)} V/m`, color: '#fbbf24' });
+  }
+
+  if (magneticField !== 0) {
+    ctx.globalAlpha = Math.min(0.6, 0.25 + Math.abs(magneticField) * 0.06);
+    ctx.strokeStyle = '#c084fc';
+    ctx.fillStyle = '#c084fc';
+    ctx.lineWidth = 1.3;
+    for (let x = 0; x < width + FIELD_SPACING_PX; x += FIELD_SPACING_PX) {
+      for (let y = 0; y < height + FIELD_SPACING_PX; y += FIELD_SPACING_PX) {
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        if (magneticField > 0) {
+          ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.moveTo(x - 4, y - 4);
+          ctx.lineTo(x + 4, y + 4);
+          ctx.moveTo(x + 4, y - 4);
+          ctx.lineTo(x - 4, y + 4);
+          ctx.stroke();
+        }
+      }
+    }
+    legend.push({
+      text: `磁場 B = ${Math.abs(magneticField).toFixed(1)} T ${magneticField > 0 ? '⊙ 手前向き' : '⊗ 奥向き'}`,
+      color: '#c084fc',
+    });
+  }
+
+  if (frame.kind === 'rotating') {
+    const o = worldToScreen(0, 0, cam, width, height);
+    const ccw = frame.omega >= 0;
+    ctx.globalAlpha = 0.85;
+    ctx.strokeStyle = '#34d399';
+    ctx.fillStyle = '#34d399';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    // 画面上で上向きの弧。先端の矢印で回転の向きを示す
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, 15, -Math.PI * 0.9, -Math.PI * 0.1);
+    ctx.stroke();
+    const tip = ccw ? -Math.PI * 0.9 : -Math.PI * 0.1;
+    const tx = o.x + 15 * Math.cos(tip);
+    const ty = o.y + 15 * Math.sin(tip);
+    ctx.beginPath();
+    ctx.moveTo(tx, ty + 6);
+    ctx.lineTo(tx - 4.5, ty - 2);
+    ctx.lineTo(tx + 4.5, ty - 2);
+    ctx.closePath();
+    ctx.fill();
+    legend.push({
+      text: `回転系 Ω = ${frame.omega.toFixed(2)} rad/s${frame.viewFromInertial ? '（慣性系から見た姿）' : ''}`,
+      color: '#34d399',
+    });
+  } else if (frame.kind === 'accelerating') {
+    legend.push({
+      text: `加速系 A = (${frame.accelX.toFixed(1)}, ${frame.accelY.toFixed(1)}) m/s²`,
+      color: '#34d399',
+    });
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  legend.forEach(({ text, color }, i) => {
+    const y = 20 + i * 20;
+    ctx.fillStyle = 'rgba(8, 9, 13, 0.8)';
+    ctx.fillRect(8, y - 9, ctx.measureText(text).width + 12, 18);
+    ctx.fillStyle = color;
+    ctx.fillText(text, 14, y);
+  });
+  ctx.restore();
+}
+
 function drawRigidBody(
   ctx: CanvasRenderingContext2D,
   body: RigidBody,
@@ -242,8 +405,9 @@ function drawRigidBody(
     ctx.globalAlpha = 1;
     ctx.stroke();
 
-    const rimX = center.x + Math.cos(body.angle) * rPx;
-    const rimY = center.y - Math.sin(body.angle) * rPx;
+    const rimAngle = body.angle + (cam.rotation ?? 0);
+    const rimX = center.x + Math.cos(rimAngle) * rPx;
+    const rimY = center.y - Math.sin(rimAngle) * rPx;
     ctx.beginPath();
     ctx.moveTo(center.x, center.y);
     ctx.lineTo(rimX, rimY);
@@ -281,6 +445,8 @@ function drawRigidBody(
     ctx.textBaseline = 'middle';
     ctx.fillText(`B${body.label}`, center.x, center.y - 10);
   }
+
+  if (body.charge) drawChargeBadge(ctx, center.x, center.y + 7, body.charge);
 
   ctx.restore();
 }
@@ -333,6 +499,17 @@ export function drawWorld(
   if (options.showGrid) {
     drawGrid(ctx, cam, width, height);
   }
+
+  if (options.showFields) {
+    drawFields(ctx, world, cam, width, height);
+  }
+
+  /** 画面上の速度の向き。慣性系から見るときは v + Ω×r を使う */
+  const viewRotation = cam.rotation ?? 0;
+  const { frame } = world.settings;
+  const viewOmega = frame.kind === 'rotating' && frame.viewFromInertial ? frame.omega : 0;
+  const toViewVelocity = (e: { x: number; y: number; vx: number; vy: number }) =>
+    rotate(e.vx - viewOmega * e.y, e.vy + viewOmega * e.x, viewRotation);
 
   const particleMap = new Map<string, Particle>();
   for (const p of world.particles) particleMap.set(p.id, p);
@@ -620,7 +797,7 @@ export function drawWorld(
   for (const th of world.thrusters) {
     let wx = 0;
     let wy = 0;
-    let worldDirAngle = th.localAngle;
+    let worldDirAngle = th.localAngle + viewRotation;
 
     if (th.targetKind === 'particle') {
       const p = particleMap.get(th.targetId);
@@ -634,7 +811,7 @@ export function drawWorld(
       const sinA = Math.sin(b.angle);
       wx = b.x + th.localOffset.x * cosA - th.localOffset.y * sinA;
       wy = b.y + th.localOffset.x * sinA + th.localOffset.y * cosA;
-      worldDirAngle = b.angle + th.localAngle;
+      worldDirAngle = b.angle + th.localAngle + viewRotation;
     }
 
     const sp = worldToScreen(wx, wy, cam, width, height);
@@ -715,6 +892,7 @@ export function drawWorld(
       ctx.arc(sp.x, sp.y, drawRadius, 0, Math.PI * 2);
     }
     ctx.fill();
+    if (p.charge) drawChargeSign(ctx, sp.x, sp.y, drawRadius, p.charge);
 
     if (isSelected || isHovered || isConnectStart) {
       ctx.strokeStyle = isConnectStart ? '#fbbf24' : '#ffffff';
@@ -726,7 +904,8 @@ export function drawWorld(
 
     if (options.showVectors && !p.isFixed) {
       const vScale = 0.25 * cam.pixelsPerMeter;
-      drawArrow(ctx, sp.x, sp.y, sp.x + p.vx * vScale, sp.y - p.vy * vScale, '#34d399', 1.8);
+      const v = toViewVelocity(p);
+      drawArrow(ctx, sp.x, sp.y, sp.x + v.x * vScale, sp.y - v.y * vScale, '#34d399', 1.8);
     }
 
     if (options.showLabels) {
@@ -745,7 +924,8 @@ export function drawWorld(
       if (b.motionType === 'static') continue;
       const sb = worldToScreen(b.x, b.y, cam, width, height);
       const vScale = 0.25 * cam.pixelsPerMeter;
-      drawArrow(ctx, sb.x, sb.y, sb.x + b.vx * vScale, sb.y - b.vy * vScale, '#34d399', 2);
+      const v = toViewVelocity(b);
+      drawArrow(ctx, sb.x, sb.y, sb.x + v.x * vScale, sb.y - v.y * vScale, '#34d399', 2);
     }
   }
 

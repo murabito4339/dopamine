@@ -6,15 +6,30 @@ import { ToolBar } from './components/ToolBar';
 import { ToolPalette } from './components/ToolPalette';
 import type { ToolType } from './components/tools';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
+import { createFieldSettings } from './engine/fieldSettings';
 import { removeEntity } from './engine/links';
 import { createPresetWorld, PRESETS } from './engine/presets';
 import { stepPhysics } from './engine/solver';
-import type { WorldState } from './engine/types';
+import type { FieldSettings, FrameKind, WorldState } from './engine/types';
 import type { Camera } from './renderer/drawWorld';
 
 const MAX_ENERGY_HISTORY = 100;
 const INITIAL_PRESET_ID = 'moving-wedge';
 const DEFAULT_CAMERA: Camera = { x: 0, y: 0.25, pixelsPerMeter: 130 };
+
+/** 古い JSON には無い、場と座標系の設定を初期値で補う */
+function importFieldSettings(saved: Partial<FieldSettings>): FieldSettings {
+  const base = createFieldSettings();
+  return {
+    quadraticDrag: saved.quadraticDrag ?? base.quadraticDrag,
+    electricFieldX: saved.electricFieldX ?? base.electricFieldX,
+    electricFieldY: saved.electricFieldY ?? base.electricFieldY,
+    magneticField: saved.magneticField ?? base.magneticField,
+    coulombEnabled: saved.coulombEnabled ?? base.coulombEnabled,
+    coulombK: saved.coulombK ?? base.coulombK,
+    frame: { ...base.frame, ...saved.frame },
+  };
+}
 
 export default function App() {
   const [currentPresetId, setCurrentPresetId] = useState(INITIAL_PRESET_ID);
@@ -31,6 +46,7 @@ export default function App() {
     showTrails: true,
     showVectors: false,
     showLabels: true,
+    showFields: true,
   });
 
   const [analysis, setAnalysis] = useState<WorldAnalysis>(() => analyzeWorld(worldRef.current));
@@ -144,6 +160,15 @@ export default function App() {
     syncAnalysis(false);
   };
 
+  const handleChangeFrame = (kind: FrameKind) => {
+    worldRef.current.settings.frame.kind = kind;
+    worldRef.current.frameAngle = 0;
+    handleClearTrails();
+    setSelection(null);
+    setRightTab('inspector');
+    syncAnalysis(false);
+  };
+
   const handleExportJson = () => {
     const json = JSON.stringify(worldRef.current, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -164,6 +189,7 @@ export default function App() {
           const s = parsed.settings;
           worldRef.current = {
             time: parsed.time ?? 0,
+            frameAngle: parsed.frameAngle,
             particles: parsed.particles,
             bodies: parsed.bodies ?? [],
             springs: parsed.springs ?? [],
@@ -189,6 +215,7 @@ export default function App() {
               particleCollisionsEnabled: s.particleCollisionsEnabled ?? true,
               particleRestitution: s.particleRestitution ?? 0.8,
               particleFriction: s.particleFriction ?? 0.05,
+              ...importFieldSettings(s),
             },
           };
           setSelection(null);
@@ -227,7 +254,12 @@ export default function App() {
       />
 
       <main className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <ToolPalette activeTool={activeTool} onChangeTool={setActiveTool} />
+        <ToolPalette
+          activeTool={activeTool}
+          onChangeTool={setActiveTool}
+          frameKind={worldRef.current.settings.frame.kind}
+          onChangeFrame={handleChangeFrame}
+        />
 
         <div className="min-h-0 min-w-0 flex-1">
           <CanvasView
