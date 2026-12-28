@@ -9,6 +9,8 @@ export type RenderFlagKey =
   | 'showForces'
   | 'showLabels'
   | 'showFields'
+  | 'showFieldLines'
+  | 'showEquipotentials'
   | 'showCurrent';
 
 interface ToolBarProps {
@@ -31,6 +33,8 @@ const VIEW_OPTIONS: { key: RenderFlagKey; label: string }[] = [
   { key: 'showForces', label: '力の矢印' },
   { key: 'showLabels', label: 'ラベル' },
   { key: 'showFields', label: '電場・磁場・座標系' },
+  { key: 'showFieldLines', label: '電気力線・磁力線' },
+  { key: 'showEquipotentials', label: '等電位線' },
   { key: 'showCurrent', label: '電流の流れ' },
 ];
 

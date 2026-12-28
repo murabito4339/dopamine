@@ -6,6 +6,7 @@ import {
   circuit,
   definePresets,
   DEG,
+  INKS,
   PALE,
   pin,
   PINK,
@@ -15,7 +16,7 @@ import {
   wall,
   world,
 } from '../presetKit';
-import type { Circuit, Slider, WorldState } from '../types';
+import type { Circuit, Conductor, Slider, WorldState } from '../types';
 
 export default definePresets({
   field: '電磁気学',
@@ -63,6 +64,20 @@ export default definePresets({
           { resistance: 0, inductance: 1 },
           { resistance: 0, inductance: 2 },
         ]),
+    },
+    {
+      id: 'generator',
+      name: '交流発電機 (回るコイル)',
+      description: '磁石のN極(赤)とS極(青)の間で回るコイルを、軸の方向から見た図です。導線が磁場を真横に切るときに電圧が最大、磁場に沿って動くときに0になり、電流の向きが半回転ごとに入れ替わります。',
+      camera: { x: 0, y: -0.3, pixelsPerMeter: 130 },
+      build: generator,
+    },
+    {
+      id: 'switch-capacitor',
+      name: 'コンデンサーの充電 (1秒後にスイッチ)',
+      description: '1秒後にスイッチが閉じます。電流は始めの2Aから減っていき、コンデンサーの電圧は電源の4Vに近づきます。RC = 1秒たつごとに、残りの差が約0.37倍になります。回路を選ぶとグラフが見られます。',
+      camera: { x: 0, y: 0, pixelsPerMeter: 130 },
+      build: switchedCapacitor,
     },
   ],
 });
@@ -161,6 +176,54 @@ function fallingBars(circuits: [Partial<Circuit>, Partial<Circuit>]): WorldState
       circuit(`c${i}`, x, bottom - 0.65, [barOn(`bar${i}`, length, 90 * DEG)], circuits[i])
     ),
     settings: { magneticField: 2.5, maxTrailLength: 0 },
+  });
+}
+
+/** 左から右へ向かう磁場の中で、2 本の導線が軸のまわりを回る */
+function generator(): WorldState {
+  const radius = 0.6;
+  // 紙面に垂直な 2 本の導線。片方で手前に流れた電流は、もう片方で奥へ戻る
+  const side = (sign: 1 | -1): Conductor => ({
+    targetId: 'coil',
+    targetLocal: { x: sign * radius * 0.85, y: 0 },
+    angle: sign * 90 * DEG,
+    shape: { kind: 'wire', length: 4, outward: sign === 1 },
+    field: 0.5,
+  });
+  const pole = (id: string, x: number, color: string) =>
+    body(id, { kind: 'rect', width: 0.7, height: 1.1 }, x, 0.4, { motionType: 'static', color });
+  return world({
+    bodies: [
+      pole('north', -1.3, INKS.positive),
+      pole('south', 1.3, INKS.negative),
+      body('coil', { kind: 'circle', radius }, 0, 0.4, {
+        motionType: 'kinematic',
+        color: PALE,
+        kinematic: { vx: 0, vy: 0, omega: Math.PI, ampX: 0, ampY: 0, freq: 1 },
+      }),
+    ],
+    circuits: [circuit('load', 0, -1.4, [side(1), side(-1)], { resistance: 5 })],
+    settings: { gravityEnabled: false, maxTrailLength: 0 },
+  });
+}
+
+function switchedCapacitor(): WorldState {
+  return world({
+    circuits: [
+      circuit('rc', 0, 0, [], {
+        closed: false,
+        resistance: 2,
+        capacitance: 0.5,
+        source: { kind: 'dc', voltage: 4 },
+      }),
+    ],
+    events: [
+      {
+        id: 'close',
+        trigger: { kind: 'time', time: 1 },
+        action: { kind: 'switch', circuitId: 'rc', closed: true },
+      },
+    ],
   });
 }
 

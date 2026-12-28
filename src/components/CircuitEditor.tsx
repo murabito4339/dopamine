@@ -9,6 +9,7 @@ import { CheckField, NumberField, Segmented } from './ui';
 const SHAPES = [
   { value: 'coil', label: 'コイル' },
   { value: 'bar', label: '導体棒' },
+  { value: 'wire', label: '垂直な導線' },
 ] as const;
 
 const SOURCES: { value: CircuitSource['kind']; label: string }[] = [
@@ -229,7 +230,15 @@ function ConductorFields({
     onMutate();
   };
   const { shape } = c;
-  const usesUniformField = shape.kind === 'bar' && c.field === undefined;
+  const usesWorldField = shape.kind === 'bar' && c.field === undefined;
+  /** 導線のある所にかかっている、一様な磁場と区切った磁場の合計 */
+  const localField = () => {
+    const anchor = new EntityIndex(world).anchor(c.targetId, c.targetLocal);
+    if (!anchor) return 0;
+    const bar: Conductor = { ...c, field: undefined, shape: { kind: 'bar', length: 1 } };
+    return conductorCoupling(world, shape.kind === 'bar' ? { ...bar, shape } : bar, anchor) /
+      (shape.kind === 'bar' ? shape.length : 1);
+  };
 
   return (
     <div className="subsection space-y-2.5">
@@ -244,9 +253,13 @@ function ConductorFields({
         value={shape.kind}
         onChange={(kind) =>
           edit(() => {
-            c.field ??= conductorCoupling(world, { ...c, shape: { kind: 'bar', length: 1 } }) || 1;
+            c.field ??= localField() || 1;
             c.shape =
-              kind === 'coil' ? { kind, turns: 10, radius: 0.1 } : { kind, length: 0.6 };
+              kind === 'coil'
+                ? { kind, turns: 10, radius: 0.1 }
+                : kind === 'bar'
+                  ? { kind, length: 0.6 }
+                  : { kind, length: 0.6, outward: true };
           })
         }
       />
@@ -279,9 +292,9 @@ function ConductorFields({
         )}
         <NumberField
           label="磁場 B (T)"
-          value={c.field ?? world.settings.magneticField}
+          value={c.field ?? localField()}
           step={0.1}
-          disabled={usesUniformField}
+          disabled={usesWorldField}
           onChange={(v) => edit(() => (c.field = v))}
         />
         <NumberField
@@ -291,14 +304,21 @@ function ConductorFields({
           onChange={(v) => edit(() => (c.angle = (v * Math.PI) / 180))}
         />
       </div>
+      {shape.kind === 'wire' && (
+        <CheckField
+          label="正の電流が手前向き ⊙"
+          checked={shape.outward}
+          onChange={(v) => edit(() => (shape.outward = v))}
+        />
+      )}
       {shape.kind === 'bar' && (
         <CheckField
-          label="全体の一様な磁場を使う"
-          checked={usesUniformField}
+          label="置いてある磁場を使う"
+          checked={usesWorldField}
           onChange={(v) =>
             edit(() => {
               if (v) delete c.field;
-              else c.field = world.settings.magneticField;
+              else c.field = localField();
             })
           }
         />

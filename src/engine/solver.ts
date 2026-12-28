@@ -1,13 +1,12 @@
 import { breakOverloadedLinks } from './breakage';
-import { CircuitSolver } from './circuits';
 import { getParticlePhysicalRadius, resolveAllCollisions } from './collision';
 import { buildPointConstraints, preparePointConstraint, solvePointConstraint } from './constraints';
 import { accumulateCoupledForces, accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
 import { EntityIndex } from './links';
-import { bounceInGasBox, bounceOffGasBox, gasBoxWalls, isInGasBox, movePiston } from './gas';
-import { CONTACT, GAS_WALL, JOINT, type ForceProbe } from './probe';
+import { CONTACT, JOINT, type ForceProbe } from './probe';
 import { computeBodyInertia } from './rigidBodyUtils';
+import { createSubsystems } from './subsystems';
 import type { Particle, TrailPoint, Vec2, WorldState } from './types';
 
 /** 位置の拘束は、ずれがこれより小さくなるまで繰り返す (m)。途中でやめるとエネルギーがずれる */
@@ -222,7 +221,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_SECONDS);
   if (dt <= 0) return;
 
-  const { particles, bodies, walls, curves, gasBoxes, settings } = world;
+  const { particles, bodies, walls, curves, settings } = world;
   const substeps = Math.max(1, Math.floor(settings.substeps));
   const subDt = dt / substeps;
 
@@ -239,7 +238,8 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     return body?.motionType === 'dynamic' ? [{ body, restAngle }] : [];
   });
 
-  const circuits = new CircuitSolver(world, entities, invInertias, subDt);
+  // 回路・気体など、独自の状態を持つもの
+  const subsystems = createSubsystems(world, entities, invInertias, subDt);
 
   // 拘束を解く前の位置（拘束による速度変化の計算用）
   const predParticles = new Float64Array(particles.length * 2);
@@ -270,10 +270,10 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     }
 
     // 2. すべての力を合計 (forces/ の FORCE_LAWS)
-    const ctx = { world, entities, time: simTime };
+    const ctx = { world, entities, time: simTime, dt: subDt };
     accumulateForces(ctx, forces);
-    // 電流は、ほかの力による速度の変化も見込んで決める (circuits.ts)
-    circuits.solveCurrents(forces, simTime);
+    // 電流などは、ほかの力による速度の変化も見込んで決める
+    for (const s of subsystems) s.beforeKick?.(forces, simTime);
     accumulateCoupledForces(ctx, forces);
     probe?.beginSubstep();
     probe?.measureLaws(ctx);
@@ -346,12 +346,12 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       probe?.captureConstraints();
     }
 
-    circuits.advance(simTime);
+    for (const s of subsystems) s.afterMove?.(simTime);
 
     // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
     const solidWalls =
-      gasBoxes.length > 0 && bodies.length > 0
-        ? [...walls, ...gasBoxes.flatMap(gasBoxWalls)]
+      bodies.length > 0
+        ? [...walls, ...subsystems.flatMap((s) => s.solidWalls?.() ?? [])]
         : walls;
     resolveAllCollisions(world, solidWalls);
     probe?.captureVelocityChange(CONTACT);
@@ -416,24 +416,15 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       probe?.captureVelocityChange(CONTACT);
     }
 
-    // 8. 気体の箱の壁とピストン (gas.ts)。粒子どうしの衝突と仕事が混ざらないよう、分けて測る
-    if (gasBoxes.length > 0) {
+    // 8. 気体の箱の壁など。粒子どうしの衝突と仕事が混ざらないよう、分けて測る
+    for (const { pushObjects } of subsystems) {
+      if (!pushObjects) continue;
       probe?.endSubstep();
       probe?.beginSubstep();
+      pushObjects.apply(probe);
+      probe?.captureVelocityChange(pushObjects.cause);
     }
-    for (const box of gasBoxes) {
-      const isInside = particles.map((p) => isInGasBox(box, p));
-      const pistonVelocity = movePiston(box, subDt);
-      let impulse = 0;
-      particles.forEach((p, i) => {
-        if (p.isFixed) return;
-        if (isInside[i]) impulse += bounceInGasBox(box, p, pistonVelocity);
-        else bounceOffGasBox(box, p, pistonVelocity, settings.particleRestitution);
-      });
-      probe?.addBoxImpulse(box.id, impulse);
-    }
-    if (gasBoxes.length > 0) probe?.captureVelocityChange(GAS_WALL);
-    circuits.finish(simTime);
+    for (const s of subsystems) s.finish?.(simTime);
     probe?.endSubstep();
   }
 
@@ -441,7 +432,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   probe?.endMotion(endCtx);
   breakOverloadedLinks(world, entities, constraints, joints, dt, subDt);
   probe?.end(endCtx);
-  probe?.addCircuitWork(circuits.work);
+  probe?.addEnergyFlows(subsystems.flatMap((s) => s.energyFlows?.() ?? []));
 
   world.time += dt;
   const isRotating = settings.frame.kind === 'rotating';

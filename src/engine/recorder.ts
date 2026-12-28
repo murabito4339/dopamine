@@ -1,5 +1,5 @@
 import { CircuitMonitor } from './circuitMonitor';
-import type { CircuitWork } from './circuits';
+import { fireDueEvents, secondsToNextEvent } from './events';
 import type { ForceContext } from './forces';
 import { GasMonitor } from './gasMonitor';
 import { EntityIndex } from './links';
@@ -16,6 +16,8 @@ import type { WorldState } from './types';
 
 /** 動きの記録に残すフレーム数（60 fps で 40 秒） */
 const HISTORY_FRAMES = 2400;
+/** これより短い時間 (s) には刻まない。短すぎると、拘束の誤差が速度に大きく効く */
+const MIN_STEP_SECONDS = 1e-3;
 /** 変化がこの割合より小さければ、一定とみなす */
 const CONSERVED_TOLERANCE = 0.01;
 
@@ -51,8 +53,8 @@ export class RunRecorder {
   private startTime = 0;
   /** 各原因が、基準の時刻からいままでに変えた量 */
   private byCause: Changes[] = [];
-  private byBreakage = 0;
-  private byCircuit: CircuitWork = { heat: 0, source: 0, driven: 0 };
+  /** 力ではない原因（破断・ジュール熱・分裂など）が変えた量。名前ごと */
+  private byLabel = new Map<string, Changes>();
   private byHand = noChanges();
   /** 変化の大きさを測る物差し（記録した中での最大値） */
   private scale = noChanges();
@@ -76,8 +78,7 @@ export class RunRecorder {
     this.start = this.latest = measureTotals(contextOf(world));
     this.startTime = world.time;
     this.byCause = FORCE_CAUSES.map(noChanges);
-    this.byBreakage = 0;
-    this.byCircuit = { heat: 0, source: 0, driven: 0 };
+    this.byLabel.clear();
     this.byHand = noChanges();
     this.scale = noChanges();
     this.updateScale();
@@ -120,14 +121,39 @@ export class RunRecorder {
     for (let i = 0; i < steps; i++) this.step(world, stepDt);
   }
 
-  /** ワールドを進めて記録する */
+  /** ワールドを進めて記録する。途中でイベントが起きるときは、その時刻で区切る */
   step(world: WorldState, dt: number): void {
-    if (dt <= 0) return;
+    let rest = Math.min(dt, MAX_FRAME_SECONDS);
+    while (rest > 0) {
+      this.fireEvents(world);
+      const wait = secondsToNextEvent(world);
+      const part = wait < rest - MIN_STEP_SECONDS ? Math.max(wait, MIN_STEP_SECONDS) : rest;
+      this.stepPart(world, part);
+      rest -= part;
+    }
+  }
+
+  private fireEvents(world: WorldState): void {
+    for (const label of fireDueEvents(world, MIN_STEP_SECONDS)) {
+      const changed = measureTotals(contextOf(world));
+      const total = this.changesOf(label);
+      for (const key of QUANTITY_KEYS) total[key] += changed[key] - this.latest[key];
+      this.latest = changed;
+    }
+  }
+
+  private changesOf(label: string): Changes {
+    let total = this.byLabel.get(label);
+    if (!total) this.byLabel.set(label, (total = noChanges()));
+    return total;
+  }
+
+  private stepPart(world: WorldState, dt: number): void {
     const { probe } = this;
     stepPhysics(world, dt, probe);
     this.forces = probe.readForces();
     this.history.record(world);
-    this.gas.record(world, probe, Math.min(dt, MAX_FRAME_SECONDS));
+    this.gas.record(world, probe, dt);
     this.circuits.record(world);
 
     const ctx = contextOf(world);
@@ -142,10 +168,12 @@ export class RunRecorder {
       total.momentumY += change.momentumY;
       total.angularMomentum += change.angularMomentum;
     });
-    this.byBreakage += probe.breakageEnergy;
-    this.byCircuit.heat += probe.circuitWork.heat;
-    this.byCircuit.source += probe.circuitWork.source;
-    this.byCircuit.driven += probe.circuitWork.driven;
+    for (const { label, amount } of [
+      { label: '破断', amount: probe.breakageEnergy },
+      ...probe.energyFlows,
+    ]) {
+      if (amount !== 0) this.changesOf(label).energy += amount;
+    }
     this.latest = probe.after;
     this.updateScale();
   }
@@ -166,14 +194,7 @@ export class RunRecorder {
       const limit = Math.max(this.scale[key] * CONSERVED_TOLERANCE, 1e-6);
 
       const causes = this.byCause.map((c, i) => ({ label: FORCE_CAUSES[i].label, amount: c[key] }));
-      if (key === 'energy') {
-        causes.push(
-          { label: '破断', amount: this.byBreakage },
-          { label: 'ジュール熱', amount: -this.byCircuit.heat },
-          { label: '電源の仕事', amount: this.byCircuit.source },
-          { label: '導線を動かす仕事', amount: this.byCircuit.driven }
-        );
-      }
+      for (const [label, changes] of this.byLabel) causes.push({ label, amount: changes[key] });
       causes.push({ label: '手で動かした・設定を変えた', amount: this.byHand[key] });
       const explained = causes.reduce((sum, c) => sum + c.amount, 0);
       causes.push({ label: '計算の誤差', amount: now - start - explained });

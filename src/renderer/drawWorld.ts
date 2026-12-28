@@ -20,6 +20,14 @@ import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
 import { drawCircuits, type CurrentFlow } from './circuits';
 import {
+  drawElectricLines,
+  drawEquipotentials,
+  drawWireLines,
+  FIELD_COLORS,
+  fieldLineLegend,
+} from './fieldLines';
+import { drawFieldMark, drawFieldRegions, drawWireMark } from './fieldRegions';
+import {
   getGearOutline,
   getGearShape,
   getSliderRail,
@@ -50,6 +58,9 @@ export interface RenderOptions {
   showVectors: boolean;
   showLabels: boolean;
   showFields: boolean;
+  /** 電気力線・磁力線と、等電位線 */
+  showFieldLines: boolean;
+  showEquipotentials: boolean;
   /** 電流の流れ。表示しないときは null */
   currentFlow: CurrentFlow | null;
   /** 描く力。力を表示しないときは空 */
@@ -67,6 +78,7 @@ export interface RenderOptions {
   selectedThrusterId?: string | null;
   selectedGasBoxId?: string | null;
   selectedCircuitId?: string | null;
+  selectedRegionId?: string | null;
   /** 速度ツールでねらっている物体。速さの数値を添える */
   aimedId?: string | null;
   hoveredParticleId: string | null;
@@ -88,7 +100,7 @@ export interface RenderOptions {
     | 'hinge'
     | 'joint'
     | 'thruster'
-    | 'gas-box'
+    | 'area'
     | null;
 }
 
@@ -305,19 +317,23 @@ function drawChargeSign(
 }
 
 const FIELD_SPACING_PX = 92;
-const FIELD_COLORS = { electric: '#8f5d00', magnetic: INKS.purple, frame: '#0f766e' };
 
-/** 一様な電場（矢印）・磁場（⊙⊗）・回転軸と、その値の一覧 */
+interface LegendRow {
+  text: string;
+  color: string;
+}
+
+/** 一様な電場（矢印）・磁場（⊙⊗）・回転軸を描き、その値の一覧を返す */
 function drawFields(
   ctx: CanvasRenderingContext2D,
   world: WorldState,
   cam: Camera,
   width: number,
   height: number
-): void {
+): LegendRow[] {
   const { electricFieldX, electricFieldY, magneticField, frame } = world.settings;
   const strength = Math.hypot(electricFieldX, electricFieldY);
-  const legend: { text: string; color: string }[] = [];
+  const legend: LegendRow[] = [];
 
   ctx.save();
   if (strength > 0) {
@@ -336,25 +352,9 @@ function drawFields(
 
   if (magneticField !== 0) {
     ctx.globalAlpha = Math.min(0.6, 0.25 + Math.abs(magneticField) * 0.06);
-    ctx.strokeStyle = FIELD_COLORS.magnetic;
-    ctx.fillStyle = FIELD_COLORS.magnetic;
-    ctx.lineWidth = 1.3;
     for (let x = 0; x < width + FIELD_SPACING_PX; x += FIELD_SPACING_PX) {
       for (let y = 0; y < height + FIELD_SPACING_PX; y += FIELD_SPACING_PX) {
-        ctx.beginPath();
-        ctx.arc(x, y, 6, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        if (magneticField > 0) {
-          ctx.arc(x, y, 1.8, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.moveTo(x - 4, y - 4);
-          ctx.lineTo(x + 4, y + 4);
-          ctx.moveTo(x + 4, y - 4);
-          ctx.lineTo(x - 4, y + 4);
-          ctx.stroke();
-        }
+        drawFieldMark(ctx, x, y, magneticField > 0, FIELD_COLORS.magnetic);
       }
     }
     legend.push({
@@ -397,7 +397,12 @@ function drawFields(
     });
   }
 
-  ctx.globalAlpha = 1;
+  ctx.restore();
+  return legend;
+}
+
+function drawLegend(ctx: CanvasRenderingContext2D, legend: readonly LegendRow[]): void {
+  ctx.save();
   ctx.font = '11.5px "B612", "BIZ UDPGothic", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -603,9 +608,15 @@ export function drawWorld(
     drawGrid(ctx, cam, width, height);
   }
 
+  const legend = options.showFields ? drawFields(ctx, world, cam, width, height) : [];
   if (options.showFields) {
-    drawFields(ctx, world, cam, width, height);
+    drawFieldRegions(ctx, world, options.selectedRegionId, cam, width, height);
   }
+  const view = { cam, width, height };
+  const spacing = options.showEquipotentials ? drawEquipotentials(ctx, world, view) : null;
+  const hasElectric = options.showFieldLines && drawElectricLines(ctx, world, view);
+  const hasMagnetic = options.showFieldLines && drawWireLines(ctx, world, view);
+  drawLegend(ctx, [...legend, ...fieldLineLegend(hasElectric, hasMagnetic, spacing)]);
 
   /** 画面上の速度の向き。慣性系から見るときは v + Ω×r を使う */
   const viewRotation = cam.rotation ?? 0;
@@ -1090,6 +1101,7 @@ export function drawWorld(
     }
     ctx.fill();
     if (p.charge) drawChargeSign(ctx, sp.x, sp.y, drawRadius, p.charge);
+    if (p.wireCurrent) drawWireMark(ctx, sp.x, sp.y, drawRadius, p.wireCurrent, p.color);
 
     if (isSelected || isHovered || isConnectStart) {
       ctx.strokeStyle = INK;
@@ -1177,7 +1189,7 @@ export function drawWorld(
       ctx.lineTo(s2.x, s2.y);
       ctx.stroke();
     } else if (
-      options.previewType === 'gas-box' &&
+      options.previewType === 'area' &&
       options.previewStartWorld &&
       options.previewEndWorld
     ) {

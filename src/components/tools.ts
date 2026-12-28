@@ -26,8 +26,12 @@ export type ToolType =
   | 'charge-fixed-negative'
   | 'electric-field'
   | 'magnetic-field'
+  | 'field-region'
+  | 'wire-out'
+  | 'wire-in'
   | 'coil'
   | 'bar'
+  | 'loop'
   | 'circuit'
   | 'gas-box'
   | 'delete';
@@ -142,6 +146,18 @@ const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
         label: '磁場',
         hint: '上へドラッグで手前向き ⊙、下へドラッグで奥向き ⊗ の一様な磁場 B を設定。クリックだけで解除',
       },
+      {
+        id: 'field-region',
+        label: '区切った場',
+        hint: 'ドラッグした範囲だけに磁場をかける。電場への変更や円形への変更は「設定」で行う',
+      },
+    ],
+  },
+  {
+    title: '電流',
+    tools: [
+      { id: 'wire-out', label: '電流(手前)', hint: 'クリックで、紙面から手前向きに 1 A が流れる導線を配置' },
+      { id: 'wire-in', label: '電流(奥)', hint: 'クリックで、紙面の奥向きに 1 A が流れる導線を配置' },
     ],
   },
   {
@@ -156,6 +172,11 @@ const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
         id: 'bar',
         label: '導体棒',
         hint: '物体から動く向きへドラッグして導体棒を付け、回路につなぐ。回路図の上で放すと、その回路に直列につながる',
+      },
+      {
+        id: 'loop',
+        label: '四角コイル',
+        hint: 'クリックで、剛体のふちを一周する四角いコイルを配置。磁場に出入りすると電流が流れる',
       },
       { id: 'circuit', label: '回路', hint: 'クリックで抵抗・コイル・コンデンサー・電源の回路を配置' },
     ],

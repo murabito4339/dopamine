@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
-import { createCircuit } from '../engine/circuits';
+import { createCircuit, createLoop } from '../engine/circuits';
 import { getParticlePhysicalRadius } from '../engine/collision';
 import {
   CURVE_KIND_META,
@@ -7,6 +7,8 @@ import {
   generateCurvePoints,
   type FamousCurveKind,
 } from '../engine/curveUtils';
+import { describeAction, isPending } from '../engine/events';
+import { createFieldRegion, isInRegion, MIN_REGION_SIZE } from '../engine/fields';
 import { areDiscsTouching } from '../engine/joints';
 import {
   addGasParticles,
@@ -75,6 +77,7 @@ export type Selection =
   | { kind: 'thruster'; id: string }
   | { kind: 'gas-box'; id: string }
   | { kind: 'circuit'; id: string }
+  | { kind: 'field-region'; id: string }
   | null;
 
 interface CanvasViewProps {
@@ -94,6 +97,8 @@ interface CanvasViewProps {
     showForces: boolean;
     showLabels: boolean;
     showFields: boolean;
+    showFieldLines: boolean;
+    showEquipotentials: boolean;
     showCurrent: boolean;
   };
   onWorldMutated: () => void;
@@ -117,13 +122,17 @@ const B_FIELD_PER_METER = 2;
 const FIELD_CLICK_DISTANCE = 0.05;
 
 /** 質点を置くツールごとの設定 */
-const PARTICLE_TOOLS: Partial<Record<ToolType, { isFixed: boolean; charge: number }>> = {
+const PARTICLE_TOOLS: Partial<
+  Record<ToolType, { isFixed: boolean; charge: number; wireCurrent?: number }>
+> = {
   particle: { isFixed: false, charge: 0 },
   fixed: { isFixed: true, charge: 0 },
   'charge-positive': { isFixed: false, charge: 1 },
   'charge-negative': { isFixed: false, charge: -1 },
   'charge-fixed-positive': { isFixed: true, charge: 1 },
   'charge-fixed-negative': { isFixed: true, charge: -1 },
+  'wire-out': { isFixed: false, charge: 0, wireCurrent: 1 },
+  'wire-in': { isFixed: false, charge: 0, wireCurrent: -1 },
 };
 
 /** 速度ツールで、これより短いドラッグは「クリック」とみなして止める (px) */
@@ -260,11 +269,17 @@ export function CanvasView({
   } | null>(null);
 
   const wallDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
-  const gasBoxDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
+  /** 気体の箱・区切った場: 範囲を決めるドラッグ */
+  const areaDrawingRef = useRef<{
+    type: 'gas-box' | 'field-region';
+    start: Vec2;
+    end: Vec2;
+  } | null>(null);
   /** ドラッグ中のピストンの箱と、つかんだ点から壁までのずれ */
   const pistonDraggingRef = useRef<{ boxId: string; offset: number } | null>(null);
   /** ドラッグ中の回路図と、つかんだ点から中心までのずれ */
   const circuitDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
+  const regionDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
 
   const [cursorClass, setCursorClass] = useState('cursor-crosshair');
   const [chainCount, setChainCount] = useState(0);
@@ -297,7 +312,7 @@ export function CanvasView({
     thrusterConnectingRef.current = null;
     fieldDrawingRef.current = null;
     jointDraggingRef.current = null;
-    gasBoxDrawingRef.current = null;
+    areaDrawingRef.current = null;
     aimingRef.current = null;
     setChainCount(0);
 
@@ -423,7 +438,7 @@ export function CanvasView({
           | 'rod'
           | 'rope'
           | 'wall'
-          | 'gas-box'
+          | 'area'
           | 'curve'
           | 'pulley'
           | 'torsion'
@@ -464,10 +479,10 @@ export function CanvasView({
           previewType = 'wall';
           previewStartWorld = wallDrawingRef.current.start;
           previewEndWorld = wallDrawingRef.current.end;
-        } else if (gasBoxDrawingRef.current) {
-          previewType = 'gas-box';
-          previewStartWorld = gasBoxDrawingRef.current.start;
-          previewEndWorld = gasBoxDrawingRef.current.end;
+        } else if (areaDrawingRef.current) {
+          previewType = 'area';
+          previewStartWorld = areaDrawingRef.current.start;
+          previewEndWorld = areaDrawingRef.current.end;
         } else if (tool === 'curve' && hoverWorldRef.current) {
           previewType = 'curve';
           previewCurvePoints = generateCurvePoints(
@@ -503,6 +518,7 @@ export function CanvasView({
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           selectedGasBoxId: sel?.kind === 'gas-box' ? sel.id : null,
           selectedCircuitId: sel?.kind === 'circuit' ? sel.id : null,
+          selectedRegionId: sel?.kind === 'field-region' ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
           connectStartId: connectingRef.current?.start.id ?? null,
@@ -762,6 +778,24 @@ export function CanvasView({
     return null;
   };
 
+  /** 区切った場は、輪郭をクリックして選ぶ。選んだ後は、中をドラッグしても動かせる */
+  const hitTestRegionId = (worldPos: Vec2): string | null => {
+    const margin = 9 / cameraRef.current.pixelsPerMeter;
+    for (const region of [...worldRef.current.fieldRegions].reverse()) {
+      const isSelected = selection?.kind === 'field-region' && selection.id === region.id;
+      if (isSelected && isInRegion(region, worldPos)) return region.id;
+      const dx = Math.abs(worldPos.x - region.x);
+      const dy = Math.abs(worldPos.y - region.y);
+      const { shape } = region;
+      const outside =
+        shape.kind === 'circle'
+          ? Math.hypot(dx, dy) - shape.radius
+          : Math.max(dx - shape.width / 2, dy - shape.height / 2);
+      if (Math.abs(outside) <= margin) return region.id;
+    }
+    return null;
+  };
+
   const hitTestCurveId = (sx: number, sy: number): string | null => {
     const { width, height } = sizeRef.current;
     const cam = cameraRef.current;
@@ -987,6 +1021,45 @@ export function CanvasView({
     onWorldMutated();
   };
 
+  const addFieldRegion = (from: Vec2, to: Vec2) => {
+    let [width, height] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
+    let [x, y] = [(from.x + to.x) / 2, (from.y + to.y) / 2];
+    if (Math.min(width, height) < MIN_REGION_SIZE) [width, height, x, y] = [1.6, 1.6, from.x, from.y];
+    const region = createFieldRegion(newId('fr'), x, y, width, height);
+    worldRef.current.fieldRegions.push(region);
+    onSelect({ kind: 'field-region', id: region.id });
+    onWorldMutated();
+  };
+
+  const addLoop = (at: Vec2) => {
+    const world = worldRef.current;
+    const [width, height] = [0.8, 0.6];
+    const frame: RigidBody = {
+      id: newId('b'),
+      label: nextBodyLabel(),
+      shape: { kind: 'rect', width, height },
+      motionType: 'dynamic',
+      x: at.x,
+      y: at.y,
+      angle: 0,
+      vx: 0,
+      vy: 0,
+      omega: 0,
+      mass: 0.5,
+      restitution: 0.1,
+      friction: 0.2,
+      color: OBJECT_COLORS[(world.particles.length + world.bodies.length) % OBJECT_COLORS.length],
+      kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 0 },
+      trail: [],
+    };
+    world.bodies.push(frame);
+    world.circuits.push(
+      createCircuit(newId('ci'), at.x, at.y - 1.1, createLoop(frame.id, width, height))
+    );
+    onSelect({ kind: 'body', id: frame.id });
+    onWorldMutated();
+  };
+
   const addGasBox = (from: Vec2, to: Vec2) => {
     const world = worldRef.current;
     let [width, height] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
@@ -1043,7 +1116,7 @@ export function CanvasView({
         onSelect({ kind: 'particle', id: hitP.id });
         return;
       }
-      const { isFixed, charge } = particleTool;
+      const { isFixed, charge, wireCurrent } = particleTool;
       const newP: Particle = {
         id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         label: nextParticleLabel(),
@@ -1053,9 +1126,12 @@ export function CanvasView({
         vy: 0,
         mass: 1.0,
         ...(charge !== 0 && { charge }),
+        ...(wireCurrent && { wireCurrent }),
         isFixed,
         color:
-          charge !== 0
+          wireCurrent
+            ? INKS.ochre
+            : charge !== 0
             ? charge > 0
               ? INKS.positive
               : INKS.negative
@@ -1221,6 +1297,12 @@ export function CanvasView({
       return;
     }
 
+    if (activeTool === 'loop') {
+      if (hitB) onSelect({ kind: 'body', id: hitB.id });
+      else addLoop(worldPos);
+      return;
+    }
+
     if (activeTool === 'circuit') {
       const hit = hitTestCircuit(screen.x, screen.y);
       if (!hit) {
@@ -1339,6 +1421,13 @@ export function CanvasView({
         onWorldMutated();
         return;
       }
+      const hitRegionId = hitTestRegionId(worldPos);
+      if (hitRegionId) {
+        world.fieldRegions = world.fieldRegions.filter((r) => r.id !== hitRegionId);
+        if (selection?.kind === 'field-region' && selection.id === hitRegionId) onSelect(null);
+        onWorldMutated();
+        return;
+      }
       const hitWallId = hitTestWallId(screen.x, screen.y);
       if (hitWallId) {
         world.walls = world.walls.filter((w) => w.id !== hitWallId);
@@ -1369,8 +1458,8 @@ export function CanvasView({
       return;
     }
 
-    if (activeTool === 'gas-box') {
-      gasBoxDrawingRef.current = { start: worldPos, end: worldPos };
+    if (activeTool === 'gas-box' || activeTool === 'field-region') {
+      areaDrawingRef.current = { type: activeTool, start: worldPos, end: worldPos };
       return;
     }
 
@@ -1479,6 +1568,17 @@ export function CanvasView({
       return;
     }
 
+    const hitRegionId = hitTestRegionId(worldPos);
+    const hitRegion = world.fieldRegions.find((r) => r.id === hitRegionId);
+    if (hitRegion) {
+      onSelect({ kind: 'field-region', id: hitRegion.id });
+      regionDraggingRef.current = {
+        id: hitRegion.id,
+        offset: { x: hitRegion.x - worldPos.x, y: hitRegion.y - worldPos.y },
+      };
+      return;
+    }
+
     onSelect(null);
     startPanning(screen);
   };
@@ -1540,8 +1640,8 @@ export function CanvasView({
       return;
     }
 
-    if (gasBoxDrawingRef.current) {
-      gasBoxDrawingRef.current.end = worldPos;
+    if (areaDrawingRef.current) {
+      areaDrawingRef.current.end = worldPos;
       return;
     }
 
@@ -1562,6 +1662,17 @@ export function CanvasView({
       if (circuit) {
         circuit.x = worldPos.x + circuitDrag.offset.x;
         circuit.y = worldPos.y + circuitDrag.offset.y;
+      }
+      return;
+    }
+
+    const regionDrag = regionDraggingRef.current;
+    if (regionDrag) {
+      const region = worldRef.current.fieldRegions.find((r) => r.id === regionDrag.id);
+      if (region) {
+        region.x = worldPos.x + regionDrag.offset.x;
+        region.y = worldPos.y + regionDrag.offset.y;
+        onWorldMutated();
       }
       return;
     }
@@ -1757,12 +1868,15 @@ export function CanvasView({
       fieldDrawingRef.current = null;
     }
 
-    if (gasBoxDrawingRef.current) {
-      addGasBox(gasBoxDrawingRef.current.start, worldPos);
-      gasBoxDrawingRef.current = null;
+    if (areaDrawingRef.current) {
+      const { type, start } = areaDrawingRef.current;
+      areaDrawingRef.current = null;
+      if (type === 'gas-box') addGasBox(start, worldPos);
+      else addFieldRegion(start, worldPos);
     }
     pistonDraggingRef.current = null;
     circuitDraggingRef.current = null;
+    regionDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
       const { start } = wallDrawingRef.current;
@@ -1831,6 +1945,11 @@ export function CanvasView({
     onWorldMutated();
   };
 
+  const world = worldRef.current;
+  const buttonEvents = world.events.filter(
+    (e) => e.trigger.kind === 'button' && isPending(world, e)
+  );
+
   const guideText =
     activeTool === 'pulley'
       ? chainCount === 0
@@ -1879,22 +1998,43 @@ export function CanvasView({
         </div>
       )}
 
-      {hasManualThruster && (
-        <button
-          type="button"
-          onPointerDown={() => toggleManualThrusters(true)}
-          onPointerUp={() => toggleManualThrusters(false)}
-          onPointerLeave={() => {
-            if (manualThrusterHold) toggleManualThrusters(false);
-          }}
-          className={`absolute right-3 bottom-3 border px-3 py-2 text-xs font-bold ${
-            manualThrusterHold
-              ? 'border-signal bg-signal text-paper'
-              : 'border-ink bg-paper hover:bg-hover'
-          }`}
-        >
-          押している間だけ噴射（T キー）
-        </button>
+      {(buttonEvents.length > 0 || hasManualThruster) && (
+        <div className="absolute right-3 bottom-3 flex flex-col items-end gap-2">
+          {buttonEvents.map((event) => (
+            <button
+              key={event.id}
+              type="button"
+              aria-pressed={event.isRequested ?? false}
+              onClick={() => {
+                event.isRequested = !event.isRequested;
+                onWorldMutated();
+              }}
+              className={`border border-ink px-3 py-2 text-xs font-bold ${
+                event.isRequested ? 'bg-ink text-paper' : 'bg-paper hover:bg-hover'
+              }`}
+            >
+              {describeAction(world, event.action)}
+              {event.isRequested && !isPlaying && '（再生すると起きる）'}
+            </button>
+          ))}
+          {hasManualThruster && (
+            <button
+              type="button"
+              onPointerDown={() => toggleManualThrusters(true)}
+              onPointerUp={() => toggleManualThrusters(false)}
+              onPointerLeave={() => {
+                if (manualThrusterHold) toggleManualThrusters(false);
+              }}
+              className={`border px-3 py-2 text-xs font-bold ${
+                manualThrusterHold
+                  ? 'border-signal bg-signal text-paper'
+                  : 'border-ink bg-paper hover:bg-hover'
+              }`}
+            >
+              押している間だけ噴射（T キー）
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -22,6 +22,8 @@ export interface Particle {
   color: string;
   radius: number;
   trail: TrailPoint[];
+  /** 紙面に垂直な導線として流す電流 (A)。手前向きが正。省略時は導線ではない */
+  wireCurrent?: number;
   /** 気体の箱が作った粒子なら、その箱の ID。軌跡は残さない */
   gasBoxId?: string;
 }
@@ -249,10 +251,14 @@ export interface GasBox {
   randomState: number;
 }
 
-/** 導線の形。coil: 放射状の磁場の中のコイル、bar: 力の向きに垂直な導体棒 */
+/**
+ * 導線の形。coil: 放射状の磁場の中のコイル、bar: 力の向きに垂直な導体棒、
+ * wire: 紙面に垂直な導線（磁場は紙面に平行で、outward は正の電流が手前向きに流れるか）
+ */
 export type ConductorShape =
   | { kind: 'coil'; turns: number; radius: number }
-  | { kind: 'bar'; length: number };
+  | { kind: 'bar'; length: number }
+  | { kind: 'wire'; length: number; outward: boolean };
 
 /** 磁場の中を動く導線。動くと起電力が生じ、電流が流れると力を受ける */
 export interface Conductor {
@@ -261,8 +267,10 @@ export interface Conductor {
   targetLocal?: Vec2;
   /** 正の電流が流れたときに力を受ける向き (rad) */
   angle: number;
+  /** angle を剛体から見た向きとして、剛体と一緒に回すか */
+  turnsWithBody?: boolean;
   shape: ConductorShape;
-  /** 導線のある所の磁場 (T)。導体棒で省略すると、全体にかかる一様な磁場 */
+  /** 導線のある所の磁場 (T)。導体棒で省略すると、全体の一様な磁場と、区切った磁場から求める */
   field?: number;
   /** 直前のサブステップで、拘束と接触が変えた速さ（計算が自動で更新する） */
   reaction?: number;
@@ -295,6 +303,61 @@ export interface Circuit {
   charge: number;
 }
 
+export type RegionShape =
+  | { kind: 'rect'; width: number; height: number }
+  | { kind: 'circle'; radius: number };
+
+/** 電場・磁場を、決まった範囲だけにかける。全体にかかる場には足し合わせる */
+export interface FieldRegion {
+  id: string;
+  /** 範囲の中心 */
+  x: number;
+  y: number;
+  shape: RegionShape;
+  /** 電場 (V/m) */
+  electricX: number;
+  electricY: number;
+  /** 電場の向きを入れ替える交流の周波数 (Hz)。電場に cos(2πft) を掛ける。省略時は一定 */
+  electricFrequency?: number;
+  /** 磁場 (T)。手前向きが正 */
+  magnetic: number;
+}
+
+/** 取り外せるもの */
+export type RemovableKind =
+  | 'spring'
+  | 'rod'
+  | 'rope'
+  | 'pulley'
+  | 'hinge'
+  | 'slider'
+  | 'wall';
+
+export type EventAction =
+  | { kind: 'remove'; targetKind: RemovableKind; targetId: string }
+  | { kind: 'switch'; circuitId: string; closed: boolean }
+  /** 質点か長方形の剛体を 2 つに分ける */
+  | {
+      kind: 'split';
+      targetId: string;
+      /** 1 つ目の質量の割合 (0〜1) */
+      ratio: number;
+      /** 分裂で運動エネルギーになるエネルギー (J) */
+      energy: number;
+      /** 1 つ目が飛び出す向き (rad)。長方形の剛体では使わず、横の辺に沿って分かれる */
+      angle: number;
+    };
+
+/** 決まった時刻か、ボタンを押したときに、1 度だけ起きること */
+export interface WorldEvent {
+  id: string;
+  trigger: { kind: 'time'; time: number } | { kind: 'button' };
+  action: EventAction;
+  /** ボタンが押されて、次のフレームを待っているか */
+  isRequested?: boolean;
+  isDone?: boolean;
+}
+
 /** 運動方程式を立てる座標系: 慣性系・回転系・並進加速系 */
 export type FrameKind = 'inertial' | 'rotating' | 'accelerating';
 
@@ -319,6 +382,8 @@ export interface FieldSettings {
   magneticField: number;
   coulombEnabled: boolean;
   coulombK: number;
+  /** 平行な電流どうしの力 F = k I₁I₂ / r の比例定数 k = μ₀/2π (N/A²)。導線 1 m あたり */
+  wireK: number;
   frame: ReferenceFrame;
 }
 
@@ -354,5 +419,7 @@ export interface WorldState {
   curves: WallCurve[];
   gasBoxes: GasBox[];
   circuits: Circuit[];
+  fieldRegions: FieldRegion[];
+  events: WorldEvent[];
   settings: WorldSettings;
 }

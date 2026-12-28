@@ -103,6 +103,13 @@
     color: var(--color-ink-faint);
   }
 
+  .text-link {
+    font-size: 11px;
+    color: var(--color-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .danger-link {
     font-size: 11px;
     color: var(--color-signal);

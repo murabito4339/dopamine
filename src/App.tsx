@@ -9,31 +9,16 @@ import { TransportBar } from './components/TransportBar';
 import type { ToolType } from './components/tools';
 import { removeGasBox } from './engine/gas';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
-import { createFieldSettings } from './engine/fieldSettings';
 import { removeEntity } from './engine/links';
-import { convertLegacyColors } from './engine/palette';
 import { createPresetWorld, PRESETS } from './engine/presets';
 import { RunRecorder } from './engine/recorder';
-import type { FieldSettings, FrameKind, WorldState } from './engine/types';
+import type { FrameKind, WorldState } from './engine/types';
+import { importWorld } from './engine/worldFile';
 import type { Camera } from './renderer/drawWorld';
 
 const MAX_ENERGY_HISTORY = 100;
 const INITIAL_PRESET_ID = 'moving-wedge';
 const DEFAULT_CAMERA: Camera = { x: 0, y: 0.25, pixelsPerMeter: 130 };
-
-/** 古い JSON には無い、場と座標系の設定を初期値で補う */
-function importFieldSettings(saved: Partial<FieldSettings>): FieldSettings {
-  const base = createFieldSettings();
-  return {
-    quadraticDrag: saved.quadraticDrag ?? base.quadraticDrag,
-    electricFieldX: saved.electricFieldX ?? base.electricFieldX,
-    electricFieldY: saved.electricFieldY ?? base.electricFieldY,
-    magneticField: saved.magneticField ?? base.magneticField,
-    coulombEnabled: saved.coulombEnabled ?? base.coulombEnabled,
-    coulombK: saved.coulombK ?? base.coulombK,
-    frame: { ...base.frame, ...saved.frame },
-  };
-}
 
 export default function App() {
   const [currentPresetId, setCurrentPresetId] = useState(INITIAL_PRESET_ID);
@@ -56,6 +41,8 @@ export default function App() {
     showForces: false,
     showLabels: true,
     showFields: true,
+    showFieldLines: false,
+    showEquipotentials: false,
     showCurrent: true,
   });
 
@@ -124,7 +111,13 @@ export default function App() {
     setCurrentPresetId(id);
     setImportedFile(null);
     worldRef.current = createPresetWorld(id);
-    cameraRef.current = { ...(PRESETS.find((p) => p.id === id)?.camera ?? DEFAULT_CAMERA) };
+    const preset = PRESETS.find((p) => p.id === id);
+    cameraRef.current = { ...(preset?.camera ?? DEFAULT_CAMERA) };
+    setRenderFlags((prev) => ({
+      ...prev,
+      showFieldLines: preset?.show?.fieldLines ?? false,
+      showEquipotentials: preset?.show?.equipotentials ?? false,
+    }));
     recorder.reset(worldRef.current);
     setSelection(null);
     // 気体は、分布と温度を見るためのもの
@@ -180,6 +173,8 @@ export default function App() {
       world.gears = world.gears.filter((g) => g.id !== sel.id);
     } else if (sel.kind === 'circuit') {
       world.circuits = world.circuits.filter((c) => c.id !== sel.id);
+    } else if (sel.kind === 'field-region') {
+      world.fieldRegions = world.fieldRegions.filter((r) => r.id !== sel.id);
     } else if (sel.kind === 'gas-box') {
       removeGasBox(world, sel.id);
     } else if (sel.kind === 'thruster') {
@@ -213,46 +208,8 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as Partial<WorldState>;
-        if (Array.isArray(parsed.particles) && parsed.settings) {
-          const s = parsed.settings;
-          const world: WorldState = {
-            time: parsed.time ?? 0,
-            frameAngle: parsed.frameAngle,
-            particles: parsed.particles,
-            bodies: parsed.bodies ?? [],
-            springs: parsed.springs ?? [],
-            rods: parsed.rods ?? [],
-            ropes: parsed.ropes ?? [],
-            pulleys: parsed.pulleys ?? [],
-            torsionSprings: parsed.torsionSprings ?? [],
-            hinges: parsed.hinges ?? [],
-            sliders: parsed.sliders ?? [],
-            gears: parsed.gears ?? [],
-            thrusters: parsed.thrusters ?? [],
-            walls: parsed.walls ?? [],
-            gasBoxes: parsed.gasBoxes ?? [],
-            circuits: parsed.circuits ?? [],
-            curves: (parsed.curves ?? []).map((c) => ({
-              ...c,
-              mode: c.mode ?? 'ramp',
-            })),
-            settings: {
-              gravityY: s.gravityY ?? 9.8,
-              gravityEnabled: s.gravityEnabled ?? true,
-              universalGravitationEnabled: s.universalGravitationEnabled ?? false,
-              G: s.G ?? 1.0,
-              airDrag: s.airDrag ?? 0,
-              substeps: s.substeps ?? 20,
-              maxTrailLength: s.maxTrailLength ?? 180,
-              particleCollisionsEnabled: s.particleCollisionsEnabled ?? true,
-              particleRestitution: s.particleRestitution ?? 0.8,
-              particleFriction: s.particleFriction ?? 0.05,
-              ...importFieldSettings(s),
-            },
-          };
-          // sliders が無いのは、暗い背景の配色だったころのファイル
-          if (!parsed.sliders) convertLegacyColors(world);
+        const world = importWorld(String(reader.result));
+        if (world) {
           worldRef.current = world;
           recorder.reset(world);
           setImportedFile({
@@ -319,7 +276,8 @@ export default function App() {
                   sel?.kind === 'slider' ||
                   sel?.kind === 'gear' ||
                   sel?.kind === 'gas-box' ||
-                  sel?.kind === 'circuit';
+                  sel?.kind === 'circuit' ||
+                  sel?.kind === 'field-region';
                 // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
                 const staysInAnalysis =
                   rightTab === 'analysis' &&

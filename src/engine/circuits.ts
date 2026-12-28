@@ -1,5 +1,7 @@
+import { averageMagneticField } from './fields';
 import type { ForceBuffer } from './forces';
 import { refreshAnchor, type Anchor, type EntityIndex } from './links';
+import type { EnergyFlow, Subsystem } from './subsystems';
 import type { Circuit, Conductor, Particle, RigidBody, Vec2, WorldState } from './types';
 
 /**
@@ -12,7 +14,7 @@ import type { Circuit, Conductor, Particle, RigidBody, Vec2, WorldState } from '
  */
 
 /** 1 フレームでの、回路のエネルギーの出入り (J) */
-export interface CircuitWork {
+interface CircuitWork {
   /** 抵抗で出た熱 */
   heat: number;
   /** 電源がした仕事 */
@@ -24,12 +26,39 @@ export interface CircuitWork {
 /** コイルがない回路の、抵抗の下限 (Ω)。0 では電流が決まらない */
 const MIN_RESISTANCE = 1e-3;
 
-/** 起電力と速度、力と電流を結ぶ比 Bℓ (T·m)。コイルでは 2πNrB */
-export function conductorCoupling(world: WorldState, c: Conductor): number {
+/** 導線がいま力を受ける向き (rad)。anchor は取り付け点 */
+export function conductorAngle(c: Conductor, anchor: Anchor): number {
+  return c.turnsWithBody && anchor.kind === 'body'
+    ? c.angle + (anchor.target as RigidBody).angle
+    : c.angle;
+}
+
+/** 導体棒の両端。正の電流は start から end へ流れる（磁場が手前向きのとき、力は angle の向き） */
+export function getBarEnds(c: Conductor, anchor: Anchor): { start: Vec2; end: Vec2 } {
+  const half = c.shape.kind === 'bar' ? c.shape.length / 2 : 0;
+  const angle = conductorAngle(c, anchor);
+  const dx = -Math.sin(angle) * half;
+  const dy = Math.cos(angle) * half;
+  return {
+    start: { x: anchor.x - dx, y: anchor.y - dy },
+    end: { x: anchor.x + dx, y: anchor.y + dy },
+  };
+}
+
+/**
+ * 起電力と速度、力と電流を結ぶ比 Bℓ (T·m)。コイルでは 2πNrB。
+ * 導体棒の一部だけが区切った磁場に入っているときは、棒に沿って平均した磁場を使う
+ * （力は、入っている部分ではなく棒の中心にかかるものとする）。
+ */
+export function conductorCoupling(world: WorldState, c: Conductor, anchor: Anchor): number {
   if (c.shape.kind === 'coil') {
     return 2 * Math.PI * c.shape.turns * c.shape.radius * (c.field ?? 0);
   }
-  return (c.field ?? world.settings.magneticField) * c.shape.length;
+  // 紙面に垂直な導線にかかる磁場は紙面に平行なので、紙面に垂直な磁場は使わない
+  if (c.shape.kind === 'wire') return (c.field ?? 0) * c.shape.length;
+  if (c.field !== undefined) return c.field * c.shape.length;
+  const { start, end } = getBarEnds(c, anchor);
+  return averageMagneticField(world, start, end) * c.shape.length;
 }
 
 /** コイルとコンデンサーにたまったエネルギー (J) */
@@ -84,11 +113,14 @@ export function readCircuit(
   circuit: Circuit
 ): CircuitReading {
   const source = sourceVoltage(circuit, entities, world.time);
-  const couplings = circuit.conductors.map((c) => conductorCoupling(world, c));
   let emf = 0;
-  circuit.conductors.forEach((c, i) => {
+  const couplings = circuit.conductors.map((c) => {
     const a = entities.anchor(c.targetId, c.targetLocal);
-    if (a) emf -= couplings[i] * (a.vx * Math.cos(c.angle) + a.vy * Math.sin(c.angle));
+    if (!a) return 0;
+    const coupling = conductorCoupling(world, c, a);
+    const angle = conductorAngle(c, a);
+    emf -= coupling * (a.vx * Math.cos(angle) + a.vy * Math.sin(angle));
+    return coupling;
   });
 
   let current = 0;
@@ -112,7 +144,7 @@ export function readCircuit(
 interface Wire {
   conductor: Conductor;
   anchor: Anchor;
-  /** Bℓ */
+  /** Bℓ。サブステップの始めの位置で決める */
   coupling: number;
   /** 正の電流が受ける力の向き */
   ex: number;
@@ -136,13 +168,13 @@ interface Loop {
   weight: number;
 }
 
-export class CircuitSolver {
+export class CircuitSolver implements Subsystem {
   /** このフレームでの、エネルギーの出入りの合計 */
-  readonly work: CircuitWork = { heat: 0, source: 0, driven: 0 };
+  private readonly work: CircuitWork = { heat: 0, source: 0, driven: 0 };
   private readonly loops: Loop[];
 
   constructor(
-    world: WorldState,
+    private readonly world: WorldState,
     private readonly entities: EntityIndex,
     invInertias: number[],
     private readonly dt: number
@@ -163,9 +195,9 @@ export class CircuitSolver {
           {
             conductor,
             anchor,
-            coupling: conductorCoupling(world, conductor),
-            ex: Math.cos(conductor.angle),
-            ey: Math.sin(conductor.angle),
+            coupling: 0,
+            ex: 0,
+            ey: 0,
             isFree,
             lever: 0,
             invMass: isFree ? 1 / target.mass : 0,
@@ -179,12 +211,14 @@ export class CircuitSolver {
   }
 
   /** ほかの力の合計 forces のもとで流れる電流を決める。まだ物体は動かさない */
-  solveCurrents(forces: ForceBuffer, time: number): void {
+  beforeKick(forces: ForceBuffer, time: number): void {
     const { dt } = this;
     for (const loop of this.loops) {
       const { circuit, wires } = loop;
       const kicks: number[] = [];
       for (const w of wires) {
+        refreshAnchor(w.anchor);
+        w.coupling = conductorCoupling(this.world, w.conductor, w.anchor);
         this.refresh(w);
         w.startSpeed = this.speed(w);
         kicks.push(this.acceleration(w, forces) * dt);
@@ -219,7 +253,7 @@ export class CircuitSolver {
   }
 
   /** コイルのある回路の電流を、物体が実際に動いた距離の分だけ進める。衝突の処理の前に呼ぶ */
-  advance(time: number): void {
+  afterMove(time: number): void {
     const { dt } = this;
     for (const { circuit, wires } of this.loops) {
       if (!circuit.closed || circuit.inductance <= 0) continue;
@@ -263,6 +297,15 @@ export class CircuitSolver {
     }
   }
 
+  energyFlows(): EnergyFlow[] {
+    const { heat, source, driven } = this.work;
+    return [
+      { label: 'ジュール熱', amount: -heat },
+      { label: '電源の仕事', amount: source },
+      { label: '導線を動かす仕事', amount: driven },
+    ];
+  }
+
   /** 電流 current が dt のあいだ流れた分の、電気量とエネルギーの出入り */
   private record(
     circuit: Circuit,
@@ -286,6 +329,9 @@ export class CircuitSolver {
 
   private refresh(w: Wire): void {
     refreshAnchor(w.anchor);
+    const angle = conductorAngle(w.conductor, w.anchor);
+    w.ex = Math.cos(angle);
+    w.ey = Math.sin(angle);
     w.lever = w.anchor.rx * w.ey - w.anchor.ry * w.ex;
   }
 
@@ -324,6 +370,29 @@ export class CircuitSolver {
   private selfCoupling(wires: Wire[]): number {
     return wires.reduce((sum, w, i) => sum + w.coupling * this.response(wires, i), 0);
   }
+}
+
+/** 導線の力の向きを表す LaTeX。導線が 2 本以上なら、向きがそれぞれ違うので番号を付ける */
+export function forceDirection(circuit: Circuit, c: Conductor): string {
+  const hat = '\\hat{\\mathbf{e}}';
+  return circuit.conductors.length > 1 ? `${hat}_{${circuit.conductors.indexOf(c) + 1}}` : hat;
+}
+
+/** 長方形の剛体のふちに沿って一周する、四角いコイル。正の電流は反時計回り */
+export function createLoop(bodyId: string, width: number, height: number): Conductor[] {
+  const side = (x: number, y: number, quarter: number, length: number): Conductor => ({
+    targetId: bodyId,
+    targetLocal: { x, y },
+    angle: (quarter * Math.PI) / 2,
+    turnsWithBody: true,
+    shape: { kind: 'bar', length },
+  });
+  return [
+    side(width / 2, 0, 0, height),
+    side(0, height / 2, 1, width),
+    side(-width / 2, 0, 2, height),
+    side(0, -height / 2, 3, width),
+  ];
 }
 
 /** 導線をつないだ、標準の回路 */

@@ -49,7 +49,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | ファイル名 | 英小文字とハイフン。**目次にはファイル名の順に並ぶ**ので、頭に番号を付ける（10 番台が力学、20 番台が電磁気学、30 番台が熱・統計、40 番台が座標系） |
 | `field` | 目次の大見出し。`力学` / `電磁気学` / `熱・統計` / `座標系` のどれか |
-| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `電磁気学` / `回路` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
+| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
 | `presets` | プリセットの配列。この順に並ぶ |
 
 `presets` の 1 件ごとに書くもの:
@@ -60,6 +60,7 @@ function pendulumLengths(): WorldState {
 | `name` | 20 字くらいまで。補足は半角の `( )` に入れる |
 | `description` | 1〜3 文。**何が起きるか**と**なぜか**を、見て確かめられる言葉で書く。「美しい」などの感想は書かない |
 | `camera` | 省略可。`{ x, y, pixelsPerMeter }`。省略すると `{ x: 0, y: 0.25, pixelsPerMeter: 130 }` |
+| `show` | 省略可。`{ fieldLines: true, equipotentials: true }` で、電気力線・磁力線と等電位線を始めから表示する |
 | `build` | 組み立てる関数 |
 
 守ること:
@@ -94,8 +95,10 @@ function pendulumLengths(): WorldState {
 | `hinge(id, 剛体の id, 剛体側の点, 相手側の点, { … })` | 回転軸 |
 | `localToWorld(body, { x, y })` | 剛体上の点が、ワールドのどこにあるか |
 | `circleIntersection(a, ra, b, rb, side)` | 2 円の交点。リンク機構の関節の位置を求めるのに使う |
+| `fieldRegion(id, x, y, 幅, 高さ, { … })` | 区切った場。(x, y) は**中心**。`magnetic`, `electricX`, `electricY` を省くと 0 |
 | `barOn(id, 長さ, 力の向き)` | 質点に付けた導体棒。全体の一様な磁場を使う |
 | `circuit(id, x, y, 導線の配列, { … })` | 回路。標準は 1 Ω・電源なし・スイッチは閉じている |
+| `createLoop(剛体の id, 幅, 高さ)` | 長方形の剛体のふちを一周する、四角いコイルの導線の配列。幅と高さは剛体に合わせる |
 | `rotatingFrame(omega, 慣性系から見るか = false)` | 回転系の設定 |
 | `distance(a, b)` | 2 点の距離 |
 | `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
@@ -304,6 +307,36 @@ world({
 })
 ```
 
+範囲を区切るときは `fieldRegions` に書く。全体の場には足し合わせる。
+
+```ts example
+world({
+  particles: [pt('ion', -2, -0.8, { vx: 2, charge: 1, color: INKS.positive })],
+  fieldRegions: [
+    // 左の範囲で加速して、右の磁場で曲げる
+    fieldRegion('gap', -1.2, 0, 0.4, 2, { electricX: 5 }),
+    fieldRegion('magnet', 0.8, 0, 2.4, 2.4, { magnetic: -3 }),
+  ],
+  settings: { gravityEnabled: false },
+})
+```
+
+- 円にするときは `{ ...fieldRegion('m', 0, 0, 1, 1, { magnetic: 2 }), shape: { kind: 'circle', radius: 1.2 } }`。
+- `electricFrequency`（Hz）を書くと、電場が sin で向きを入れ替える。
+- 半径は mv/(qB)。範囲の中に収まるように決める。
+
+質点に `wireCurrent`（A、手前向きが正）を付けると、紙面に垂直な導線になる。導線どうしは `wireK`·I₁I₂/r の力で、同じ向きなら引き合い、逆向きなら反発する。
+
+```ts example
+world({
+  particles: [
+    pt('a', -0.6, 0, { wireCurrent: 2, color: AMBER }),
+    pt('b', 0.6, 0, { wireCurrent: 2, color: AMBER }),
+  ],
+  settings: { gravityEnabled: false },
+})
+```
+
 ### 回路と動く導線
 
 磁場の中で動く導体棒やコイルを、回路につなぐ。回路は枝分かれのない 1 つの輪で、導線を 2 本以上書くと直列になる。
@@ -337,13 +370,50 @@ world({
 | 設定 | 意味 |
 |---|---|
 | 導線の `angle` | **正の電流が受ける力の向き** (rad)。導体棒はこれと垂直に描かれる。起電力 −Bℓv は、この向きの速さ v で決まる |
-| 導線の `shape` | `{ kind: 'bar', length }` か `{ kind: 'coil', turns, radius }`。コイルの Bℓ は 2πNrB |
+| 導線の `shape` | `{ kind: 'bar', length }` か `{ kind: 'coil', turns, radius }`、または紙面に垂直な導線の `{ kind: 'wire', length, outward }`（`outward` は、正の電流が手前向きか）。コイルの Bℓ は 2πNrB。`wire` には `field` が要る |
+| 導線の `turnsWithBody` | `true` で、`angle` が剛体と一緒に回る（剛体から見た向きになる） |
 | `resistance`, `inductance`, `capacitance` | R (Ω)、L (H)、C (F)。`capacitance` を書かなければコンデンサーなし。始めの電気量は `charge` |
 | `source` | `{ kind: 'none' }`、`{ kind: 'dc', voltage }`、`{ kind: 'ac', amplitude, frequency }`、`{ kind: 'position', maxVoltage, k, origin }`（1 本目の導線が `origin` からずれた分を、戻す向きの電圧） |
 | `closed` | `false` でスイッチを開く。電流は流れず、起電力だけが読める |
 
 - 同じレールに乗る 2 本の棒は、2 本目の `angle` を 180° 逆にする（輪を一周すると、電流の向きが逆になるため）。
 - 落ちる棒の終端速度は mgR/(Bℓ)²。画面の中で動きが見えるように、R と Bℓ を選ぶ。
+
+磁場に出入りする四角いコイルは、`createLoop` で作る。
+
+```ts example
+world({
+  bodies: [body('loop', { kind: 'rect', width: 0.7, height: 0.6 }, -1.2, 0.5, { vx: 1 })],
+  circuits: [circuit('coil', 0, -1.4, createLoop('loop', 0.7, 0.6), { resistance: 2 })],
+  fieldRegions: [fieldRegion('magnet', 0.8, 0.5, 2, 1.6, { magnetic: 2 })],
+  settings: { gravityEnabled: false },
+})
+```
+
+### 途中で起こすこと
+
+`events` に書く。`trigger` は決まった時刻 `{ kind: 'time', time }` か、図の右下に出るボタン `{ kind: 'button' }`。
+
+```ts example
+(() => {
+  const hook = pin('hook', 0, 1.5);
+  const ball = pt('ball', 0, 0.5, { color: PINK });
+  return world({
+    particles: [hook, ball, pt('shell', -1.5, 1, { vx: 1, color: SKY })],
+    ropes: [{ id: 'string', aId: 'hook', bId: 'ball', length: 1 }],
+    events: [
+      // 1 秒後に糸を切る
+      { id: 'cut', trigger: { kind: 'time', time: 1 }, action: { kind: 'remove', targetKind: 'rope', targetId: 'string' } },
+      // ボタンで 2 つに分ける。ratio は 1 つ目の質量の割合、energy は放出するエネルギー (J)、angle は 1 つ目の飛ぶ向き
+      { id: 'burst', trigger: { kind: 'button' }, action: { kind: 'split', targetId: 'shell', ratio: 0.5, energy: 2, angle: 0 } },
+    ],
+  });
+})()
+```
+
+- `remove` の `targetKind` は `'rope'` `'rod'` `'spring'` `'pulley'` `'hinge'` `'slider'` `'wall'`。
+- スイッチは `{ kind: 'switch', circuitId, closed }`。
+- 分けられるのは、質点と動ける長方形の剛体。長方形は縦に切れ、`ratio` は右側の割合になる。
 
 ### 万有引力
 
@@ -404,6 +474,7 @@ world({
 | `universalGravitationEnabled`, `G` | `false`, 1 | 万有引力 |
 | `electricFieldX`, `electricFieldY`, `magneticField` | 0 | 電場 (V/m) と磁場 (T) |
 | `coulombEnabled`, `coulombK` | `true`, 5 | 電荷どうしの力 |
+| `wireK` | 0.5 | 紙面に垂直な電流どうしの力の定数 (N/A²) |
 | `frame` | 慣性系 | 座標系 |
 | `maxTrailLength` | 220 | 軌跡の長さ。1 秒で 60 点。0 で消える |
 | `substeps` | 20 | 1 フレームの計算の細かさ。速い動きや硬いばねで 24〜60 |

@@ -5,6 +5,8 @@ export interface ForceContext {
   world: WorldState;
   entities: EntityIndex;
   time: number;
+  /** これから進める時間 (s)。場の範囲を出入りする割合を求めるのに使う。省略時は、いまの位置だけで決める */
+  dt?: number;
 }
 
 export type ForceTarget =

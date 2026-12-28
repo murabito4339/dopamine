@@ -1,8 +1,8 @@
-import type { CircuitWork } from './circuits';
 import type { PointConstraint } from './constraints';
 import { FORCE_LAWS, ForceBuffer, type ForceContext } from './forces';
 import type { EntityKind } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
+import type { EnergyFlow } from './subsystems';
 import { isMovableBody, isMovableParticle, measureTotals, type WorldTotals } from './totals';
 import type { Particle, RigidBody } from './types';
 
@@ -77,8 +77,8 @@ export class ForceProbe {
   readonly boxImpulses = new Map<string, number>();
   /** 直前のフレームで、ばねが壊れて失われた弾性エネルギー（負の値） */
   breakageEnergy = 0;
-  /** 直前のフレームでの、回路のエネルギーの出入り */
-  circuitWork: CircuitWork = { heat: 0, source: 0, driven: 0 };
+  /** 直前のフレームでの、回路などのエネルギーの出入り */
+  energyFlows: readonly EnergyFlow[] = [];
 
   private items: (Particle | RigidBody)[] = [];
   private particleCount = 0;
@@ -159,8 +159,8 @@ export class ForceProbe {
     this.boxImpulses.set(boxId, (this.boxImpulses.get(boxId) ?? 0) + impulse);
   }
 
-  addCircuitWork(work: CircuitWork): void {
-    this.circuitWork = work;
+  addEnergyFlows(flows: readonly EnergyFlow[]): void {
+    this.energyFlows = flows;
   }
 
   /** 速度を更新する前の状態で、法則ごとの力を測る */
@@ -412,7 +412,7 @@ export function exchangesEnergy(cause: number, ctx: ForceContext): boolean {
     );
   }
   const law = FORCE_LAWS[cause];
-  // 回路の出入りは、ジュール熱と電源の仕事に分けて数える (circuitWork)
+  // 回路の出入りは、ジュール熱と電源の仕事に分けて数える (energyFlows)
   if (law.isWorkless || law.isCoupled) return false;
   if (law.isElastic && isDriven) return true;
   return !law.potential || law.isDissipative?.(ctx) === true;

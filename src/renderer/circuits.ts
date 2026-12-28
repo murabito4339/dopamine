@@ -1,9 +1,15 @@
-import { conductorCoupling, readCircuit } from '../engine/circuits';
+import {
+  conductorAngle,
+  conductorCoupling,
+  getBarEnds,
+  readCircuit,
+} from '../engine/circuits';
 import { EntityIndex, type Anchor } from '../engine/links';
 import { INKS } from '../engine/palette';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import type { Circuit, Conductor, RigidBody, Vec2, WorldState } from '../engine/types';
 import { worldToScreen, type Camera } from './camera';
+import { drawWireMark } from './fieldRegions';
 import { drawHaloText, INK, INK_SOFT, LABEL_FONT, PAPER, strokePath } from './sketch';
 
 /** 回路図と、磁場の中を動く導線を描く */
@@ -117,17 +123,6 @@ export function formatReading(value: number): string {
   return (Number(text) === 0 ? text.replace('-', '') : text).replace('-', '−');
 }
 
-/** 導体棒の両端。正の電流は start から end へ流れる（磁場が手前向きのとき、力は angle の向き） */
-export function getBarEnds(c: Conductor, anchor: Vec2): { start: Vec2; end: Vec2 } {
-  const half = c.shape.kind === 'bar' ? c.shape.length / 2 : 0;
-  const dx = -Math.sin(c.angle) * half;
-  const dy = Math.cos(c.angle) * half;
-  return {
-    start: { x: anchor.x - dx, y: anchor.y - dy },
-    end: { x: anchor.x + dx, y: anchor.y + dy },
-  };
-}
-
 /** コイルを巻く物体の、巻き線に沿った半分の幅 (m) */
 function coilHalfWidth(anchor: Anchor, nx: number, ny: number, cam: Camera): number {
   if (anchor.kind === 'particle') return ((anchor.target as { radius: number }).radius + 5) / cam.pixelsPerMeter;
@@ -144,6 +139,7 @@ function drawConductor(
   c: Conductor,
   anchor: Anchor,
   frame: CircuitFrame,
+  current: number,
   selected: boolean,
   at: (p: Vec2) => Vec2,
   cam: Camera
@@ -158,15 +154,24 @@ function drawConductor(
     return [from, to];
   }
 
-  const nx = -Math.sin(c.angle);
-  const ny = Math.cos(c.angle);
+  if (c.shape.kind === 'wire') {
+    const p = at(anchor);
+    // 電流が流れていないときは、何も入っていない円にする
+    const flow = Math.abs(current) < 1e-4 ? 0 : current * (c.shape.outward ? 1 : -1);
+    drawWireMark(ctx, p.x, p.y, selected ? 9 : 8, flow, INK);
+    return [p, p];
+  }
+
+  const angle = conductorAngle(c, anchor);
+  const nx = -Math.sin(angle);
+  const ny = Math.cos(angle);
   const half = coilHalfWidth(anchor, nx, ny, cam);
   const gap = 4 / cam.pixelsPerMeter;
   const turns = Math.min(4, Math.max(1, Math.round(c.shape.turns)));
   const edge = (side: number, layer: number) =>
     at({
-      x: anchor.x + side * half * nx + layer * gap * Math.cos(c.angle),
-      y: anchor.y + side * half * ny + layer * gap * Math.sin(c.angle),
+      x: anchor.x + side * half * nx + layer * gap * Math.cos(angle),
+      y: anchor.y + side * half * ny + layer * gap * Math.sin(angle),
     });
   for (let i = 0; i < turns; i++) {
     const layer = i - (turns - 1) / 2;
@@ -327,7 +332,7 @@ export function drawCircuits(
 
     const wires = circuit.conductors.flatMap((c) => {
       const anchor = entities.anchor(c.targetId, c.targetLocal);
-      return anchor ? [drawConductor(ctx, c, anchor, frame, selected, at, cam)] : [];
+      return anchor ? [drawConductor(ctx, c, anchor, frame, reading.current, selected, at, cam)] : [];
     });
     // 引き出し線が交差しないように、正の電流が上がる辺（電源のある辺）を選ぶ
     const isMirrored = wires.length > 0 && wires[0][0].x > wires[wires.length - 1][1].x + 1;
@@ -399,5 +404,6 @@ export function drawCircuits(
 
 /** 導線の種類・巻き数・磁場から決まる Bℓ の説明 */
 export function couplingText(world: WorldState, c: Conductor): string {
-  return `${formatReading(conductorCoupling(world, c))} T·m`;
+  const anchor = new EntityIndex(world).anchor(c.targetId, c.targetLocal);
+  return `${formatReading(anchor ? conductorCoupling(world, c, anchor) : 0)} T·m`;
 }

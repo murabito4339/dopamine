@@ -1,10 +1,12 @@
 import { createCircuit } from './circuits';
+import { createFieldRegion } from './fields';
 import { createFieldSettings } from './fieldSettings';
 import { hueInk, INKS } from './palette';
 import type {
   BodyShape,
   Circuit,
   Conductor,
+  FieldRegion,
   FieldSettings,
   GasBox,
   HingeJoint,
@@ -18,13 +20,14 @@ import type {
   WorldSettings,
   WorldState,
 } from './types';
+import { createEmptyWorld } from './worldFile';
 
 /**
  * プリセットを組み立てるための道具。presetGallery/ の各ファイルが使う。
  * 足し方と、間違えやすい点は PRESETS.md にまとめてある。
  */
 
-export { createCircuit } from './circuits';
+export { createCircuit, createLoop } from './circuits';
 export { pulleyPath } from './constraints';
 export { generateCurvePoints } from './curveUtils';
 export { createFieldSettings } from './fieldSettings';
@@ -49,6 +52,8 @@ export interface PresetEntry {
   description: string;
   /** 省略時は標準の視点 */
   camera?: PresetCamera;
+  /** 始めから表示する線。省略すると表示しない */
+  show?: { fieldLines?: boolean; equipotentials?: boolean };
   build: () => WorldState;
 }
 
@@ -98,24 +103,8 @@ type WorldParts = Partial<Omit<WorldState, 'settings' | 'time'>> & {
 /** 省略した要素を補う。ラベルは書いたままにする */
 export function bareWorld({ settings, ...parts }: WorldParts): WorldState {
   return {
-    time: 0,
-    particles: [],
-    bodies: [],
-    springs: [],
-    rods: [],
-    ropes: [],
-    pulleys: [],
-    torsionSprings: [],
-    hinges: [],
-    sliders: [],
-    gears: [],
-    thrusters: [],
-    walls: [],
-    curves: [],
-    gasBoxes: [],
-    circuits: [],
+    ...createEmptyWorld({ ...DEFAULT_SETTINGS, ...createFieldSettings(), ...settings }),
     ...parts,
-    settings: { ...DEFAULT_SETTINGS, ...createFieldSettings(), ...settings },
   };
 }
 
@@ -295,6 +284,16 @@ export function circuit(
 ): Circuit {
   return { ...createCircuit(id, x, y, conductors), ...opt };
 }
+
+/** 区切った場。(x, y) は範囲の中心。省略すると、磁場も電場も 0 */
+export const fieldRegion = (
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  opt: Partial<FieldRegion> = {}
+): FieldRegion => ({ ...createFieldRegion(id, x, y, width, height), magnetic: 0, ...opt });
 
 export const rotatingFrame = (omega: number, viewFromInertial = false): FieldSettings['frame'] => ({
   ...createFieldSettings().frame,

@@ -7,7 +7,7 @@
 
 物を置いて動かし、運動方程式と保存量を同時に見られる、教育用の 2 次元の物理サンドボックス。
 
-- **扱う**: 質点と剛体の力学、一様な電磁場とクーロン力の中の荷電粒子、1 つの輪の回路と磁場の中を動く導線（電磁誘導）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）。
+- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、1 つの輪の回路と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）。
 - **扱わない**: 電磁場そのものの時間変化（電磁波）、枝分かれのある回路、手書きの曲線。
 - **動く場所**: GitHub Pages。サーバーを持たず、すべてブラウザの中で完結する。
 - **技術**: TypeScript（`strict`）、React、Vite、Tailwind CSS v4、Canvas 2D、KaTeX。
@@ -15,7 +15,7 @@
 ## 2. 変更の進め方
 
 1. `main` への push はそのまま公開になる。作業はブランチで行う。
-2. 型を変えるときは、古い JSON も読めるようにする。新しい項目は省略可能にするか、`App.tsx` の `handleImportJson` で補う。
+2. 型を変えるときは、古い JSON も読めるようにする。新しい項目は省略可能にするか、`worldFile.ts` の `importWorld` で補う。
 3. `npm run build`（型チェックを含む）が通ることを確かめる。
 4. エンジンを変えたら、**関係のないプリセットの動きが変わっていないこと**と、理論値との一致を確かめる。自動テストはないので、`src/engine/` を直接動かして比べる。
 5. 画面を変えたら、PC とスマホ（幅 375 px）の両方で見る。
@@ -42,12 +42,16 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 |---|---|
 | `types.ts` | すべての要素の型 |
 | `solver.ts` | 1 フレームを進める手順。質点と壁・曲線の接触 |
+| `subsystems.ts` | 力学の外の仕組み（気体・回路）が、1 フレームの手順に加わる入口 |
+| `events.ts` | 途中で起こすこと。切る・スイッチ・分裂 |
+| `worldFile.ts` | 空のワールドと、JSON の読み込み |
 | `forces/` | 力の法則。分野ごとに 1 ファイル |
 | `constraints.ts` | 位置の拘束（棒・紐・滑車・スライダー） |
 | `joints.ts` | 速度と回転の拘束（回転軸・モーター・スライダー・歯車） |
 | `collision.ts`, `polylineCollision.ts` | 質点・剛体どうしの衝突、剛体と壁・曲線の接触 |
 | `breakage.ts` | 接続にかかる力の記録と破断 |
-| `gas.ts`, `gasMonitor.ts` | 気体の箱と、その統計 |
+| `gas.ts`, `gasSolver.ts`, `gasMonitor.ts` | 気体の箱、壁とピストンの計算、その統計 |
+| `fields.ts` | 区切った電場と磁場 |
 | `circuits.ts`, `circuitMonitor.ts` | 回路の電流と動く導線、計器の読みの記録 |
 | `links.ts`, `rigidBodyUtils.ts`, `curveUtils.ts` | 接続点、剛体の形と慣性モーメント、曲線の点 |
 | `equations.ts` | 運動方程式の LaTeX |
@@ -63,12 +67,13 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 |---|---|
 | `renderer/drawWorld.ts` | 図の全体 |
 | `renderer/sketch.ts`, `mechanisms.ts`, `circuits.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、回路図と導線、力の矢印、座標の変換 |
+| `renderer/fieldLines.ts`, `fieldRegions.ts` | 電気力線・等電位線・磁力線、区切った場と ⊙⊗ の記号 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
 | `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
 | `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
-| `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitChart.tsx` | 「設定」 |
+| `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |
 | `components/ui.tsx`, `axis.ts` | 設定パネルの部品、グラフの目盛り |
 
 ## 4. 要素を足す場所
@@ -78,6 +83,8 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | 新しい力 | `forces/` の合う分野に `ForceLaw` を 1 つ書き、その分野の一覧に加える。力・位置エネルギー・数式の項・日本語の名前（`label`）を同じ場所で決める。`solver.ts` や `equations.ts` に個別の処理を書かない |
 | 速度に垂直で仕事をしない力 | 磁場やコリオリ力のように、`addGyration` で加える。普通の力として足すと、エネルギーがずれる |
 | 物体の速度とまとめて解く力 | `ForceLaw` に `isCoupled` を付ける。ほかの力を合計した後に大きさを決めてから加える（回路の電流が受ける力） |
+| 力学とは別の状態を持つ仕組み（気体・回路など） | `Subsystem` を実装して `subsystems.ts` に加える。使わない段階は書かない。エネルギーの出入りは `energyFlows` で返せば、内訳に出る |
+| 途中で起こすこと | `types.ts` の `EventAction` に種類を足し、`events.ts` に実行・名前・相手がいるかの確認を書く |
 | 位置の拘束 | `constraints.ts` に $C(q)$ とその勾配として加える |
 | 速度・回転の拘束 | `joints.ts` の `JointSolver` に加え、まとめて反復して解く |
 | 壊れる接続 | `Breakable` を継承し、`breakage.ts` で力を記録する。1 フレームに壊すのは、最も無理のかかった 1 本だけ |
@@ -122,6 +129,18 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 - 床や紐に支えられた導線では、直前のサブステップの支えの分を見込む。見込まないと、止まっている棒に電流が流れ続ける。
 - 熱と電気量は、衝突まで済んだ**サブステップの終わりの速さ**で決める（`finish`）。途中の速さで決めると、エネルギーの収支がずれていく。コイルのある回路の電流だけは、実際に動いた距離に合わせるため、衝突の前に進める（`advance`）。
 - 滑車で重さをはかるときは、`Pulley.radius` を付ける。点の滑車は紐が斜めに引くので、つり合いが数 % ずれる。
+
+### 区切った場
+
+- 境目をまたいだサブステップでは、**通った長さの割合**だけ場をかける（`averageMagneticField` など）。端の点で入っているかどうかを決めると、すき間を抜けて得るエネルギーが速さによってばらつく。
+- 区切った電場は渦を持ちうるので、位置エネルギーを決めない。した仕事を「区切った電場」として内訳に出す。
+- 導体棒の $B\ell$ は、棒の長さの上で平均した磁場で決める。コイルは、向きが物体と一緒に回る棒（`turnsWithBody`）を 4 本つなぐ。
+- 長さの方向が違う導線が混ざるので、数式の `ê` には導線ごとの番号を付ける（`forceDirection`）。
+
+### 途中で起こすこと
+
+- イベントは `RunRecorder.step` が起こす。時刻がフレームの途中なら、**そこでフレームを分けて**進める。フレームの終わりに起こすと、最大 1/60 秒ずれる。
+- 変えた分の保存量は、イベントの名前で内訳に出す。分裂では運動量・角運動量・重心を保ち、放出したエネルギーだけが増える。
 
 ### 計測
 

@@ -1,5 +1,5 @@
 import { hasBreakableLinks } from './breakage';
-import { conductorCoupling } from './circuits';
+import { conductorCoupling, forceDirection } from './circuits';
 import { getParticlePhysicalRadius } from './collision';
 import {
   anchorSubscript,
@@ -143,9 +143,10 @@ function describeCircuit(world: WorldState, entities: EntityIndex, c: Circuit, s
   for (const wire of c.conductors) {
     const anchor = entities.anchor(wire.targetId, wire.targetLocal);
     if (!anchor) continue;
-    const coupling = conductorCoupling(world, wire);
+    const coupling = conductorCoupling(world, wire, anchor);
+    if (coupling === 0) continue;
     terms.push(
-      `${coupling > 0 ? '-' : ''}${formatNum(Math.abs(coupling))}\\,\\hat{\\mathbf{e}} \\cdot \\mathbf{v}_{${anchorSubscript(anchor)}}`
+      `${coupling > 0 ? '-' : ''}${formatNum(Math.abs(coupling))}\\,${forceDirection(c, wire)} \\cdot \\mathbf{v}_{${anchorSubscript(anchor)}}`
     );
   }
   if (c.capacitance) terms.push(`-\\frac{Q_{${sub}}}{${formatNum(c.capacitance)}}`);

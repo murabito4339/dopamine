@@ -9,6 +9,7 @@ export function createFieldSettings(): FieldSettings {
     magneticField: 0,
     coulombEnabled: true,
     coulombK: 5,
+    wireK: 0.5,
     frame: {
       kind: 'inertial',
       omega: 1,

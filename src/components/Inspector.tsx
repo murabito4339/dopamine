@@ -8,6 +8,7 @@ import {
 import { loadRatio } from '../engine/breakage';
 import type { CircuitMonitor } from '../engine/circuitMonitor';
 import { pulleyPath } from '../engine/constraints';
+import { findSplittable } from '../engine/events';
 import { areDiscsTouching } from '../engine/joints';
 import { EntityIndex, linkEndLabel, linkTouches, sliderOffsets } from '../engine/links';
 import { computeBodyInertia } from '../engine/rigidBodyUtils';
@@ -17,6 +18,7 @@ import type {
   Breakable,
   CurveMode,
   CurveSpec,
+  EventAction,
   GearKind,
   GearLink,
   KinematicMotion,
@@ -29,6 +31,8 @@ import type {
 } from '../engine/types';
 import type { Selection } from './CanvasView';
 import { CircuitEditor } from './CircuitEditor';
+import { addEvent, EventList } from './EventList';
+import { FieldRegionEditor } from './FieldRegionEditor';
 import { GasBoxEditor } from './GasBoxEditor';
 import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
 
@@ -174,10 +178,48 @@ export function Inspector({
     selection?.kind === 'circuit'
       ? world.circuits.find((c) => c.id === selection.id) ?? null
       : null;
+  const region =
+    selection?.kind === 'field-region'
+      ? world.fieldRegions.find((r) => r.id === selection.id) ?? null
+      : null;
   const thruster =
     selection?.kind === 'thruster'
       ? world.thrusters.find((th) => th.id === selection.id) ?? null
       : null;
+
+  const schedule = (action: EventAction) => {
+    addEvent(world, action);
+    onMutateWorld();
+  };
+  /** 選んだものに、途中で起こせること */
+  const later: { label: string; action: EventAction } | null = !selection
+    ? null
+    : pulley || hinge || slider || wall
+      ? {
+          label: pulley ? 'あとで切る' : 'あとで外す',
+          action: {
+            kind: 'remove',
+            targetKind: pulley ? 'pulley' : hinge ? 'hinge' : slider ? 'slider' : 'wall',
+            targetId: selection.id,
+          },
+        }
+      : circuit
+        ? {
+            label: 'あとでスイッチを切り替える',
+            action: { kind: 'switch', circuitId: circuit.id, closed: !circuit.closed },
+          }
+        : (particle && !particle.gasBoxId) || body
+          ? findSplittable(world, selection.id) && {
+              label: 'あとで分裂させる',
+              action: {
+                kind: 'split',
+                targetId: selection.id,
+                ratio: 0.5,
+                energy: 2,
+                angle: 0,
+              },
+            }
+          : null;
 
   const isConnected = (link: LinkEnds) =>
     particle
@@ -208,6 +250,7 @@ export function Inspector({
           title={`バネ ${endsLabel(world, s)}`}
           link={s}
           onMutate={onMutateWorld}
+          onSchedule={() => schedule({ kind: 'remove', targetKind: 'spring', targetId: s.id })}
           onCut={() => {
             world.springs = world.springs.filter((item) => item.id !== s.id);
             onMutateWorld();
@@ -246,14 +289,15 @@ export function Inspector({
         </LinkEditor>
       ))}
       {[
-        ...connectedRods.map((link) => ({ link, name: '棒' })),
-        ...connectedRopes.map((link) => ({ link, name: '紐' })),
-      ].map(({ link, name }) => (
+        ...connectedRods.map((link) => ({ link, name: '棒', targetKind: 'rod' as const })),
+        ...connectedRopes.map((link) => ({ link, name: '紐', targetKind: 'rope' as const })),
+      ].map(({ link, name, targetKind }) => (
         <LinkEditor
           key={link.id}
           title={`${name} ${endsLabel(world, link)}`}
           link={link}
           onMutate={onMutateWorld}
+          onSchedule={() => schedule({ kind: 'remove', targetKind, targetId: link.id })}
           onCut={() => {
             world.rods = world.rods.filter((item) => item.id !== link.id);
             world.ropes = world.ropes.filter((item) => item.id !== link.id);
@@ -287,6 +331,7 @@ export function Inspector({
     gear ||
     gasBox ||
     circuit ||
+    region ||
     thruster;
 
   const title = particle
@@ -309,6 +354,8 @@ export function Inspector({
     ? '気体の箱'
     : circuit
     ? '回路'
+    : region
+    ? '区切った場'
     : thruster
     ? 'スラスター'
     : wall
@@ -326,13 +373,20 @@ export function Inspector({
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-[13px] font-bold">{title}</h2>
           {selection && hasSelection && (
-            <button
-              type="button"
-              onClick={() => onDeleteSelection(selection)}
-              className="danger-link"
-            >
-              削除
-            </button>
+            <div className="flex gap-3">
+              {later && (
+                <button type="button" onClick={() => schedule(later.action)} className="text-link">
+                  {later.label}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onDeleteSelection(selection)}
+                className="danger-link"
+              >
+                削除
+              </button>
+            </div>
           )}
         </div>
 
@@ -423,6 +477,17 @@ export function Inspector({
                   onMutateWorld();
                 }}
               />
+              {particle.wireCurrent !== undefined && (
+                <NumberField
+                  label="電流 I (A) ⊙ が正"
+                  value={particle.wireCurrent}
+                  step={0.5}
+                  onChange={(v) => {
+                    particle.wireCurrent = v;
+                    onMutateWorld();
+                  }}
+                />
+              )}
               <div className="flex flex-col gap-1">
                 <span className="text-[11px] text-ink-soft">色</span>
                 <input
@@ -1141,6 +1206,8 @@ export function Inspector({
           />
         )}
 
+        {region && <FieldRegionEditor region={region} onMutate={onMutateWorld} />}
+
         {/* 直線壁編集 */}
         {wall && (
           <div className="space-y-3">
@@ -1331,6 +1398,10 @@ export function Inspector({
           </div>
         )}
       </section>
+
+      <Section title="途中で起こすこと">
+        <EventList world={world} onMutate={onMutateWorld} />
+      </Section>
 
       {/* 環境設定（左のツールと同じ分野分け） */}
       <Section title="座標系">
@@ -1552,6 +1623,20 @@ export function Inspector({
             </div>
           )}
         </div>
+        {world.particles.some((p) => p.wireCurrent !== undefined) && (
+          <SliderField
+            label="電流どうしの力の定数 μ₀/2π"
+            value={settings.wireK}
+            min={0}
+            max={5}
+            step={0.05}
+            unit="N/A²"
+            onChange={(v) => {
+              settings.wireK = v;
+              onMutateWorld();
+            }}
+          />
+        )}
       </Section>
 
       <Section title="計算と表示">
@@ -1589,12 +1674,15 @@ function LinkEditor({
   title,
   link,
   onMutate,
+  onSchedule,
   onCut,
   children,
 }: {
   title: string;
   link: Breakable;
   onMutate: () => void;
+  /** 途中で切るイベントを足す */
+  onSchedule: () => void;
   onCut: () => void;
   children: ReactNode;
 }) {
@@ -1602,9 +1690,14 @@ function LinkEditor({
     <div className="subsection space-y-2.5">
       <div className="flex items-center justify-between">
         <span className="font-bold">{title}</span>
-        <button type="button" onClick={onCut} className="danger-link">
-          切断
-        </button>
+        <span className="flex gap-3">
+          <button type="button" onClick={onSchedule} className="text-link">
+            あとで切る
+          </button>
+          <button type="button" onClick={onCut} className="danger-link">
+            切断
+          </button>
+        </span>
       </div>
       <div className="grid grid-cols-3 gap-2">{children}</div>
       <BreakField link={link} onMutate={onMutate} />

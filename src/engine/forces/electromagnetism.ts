@@ -1,9 +1,11 @@
-import { circuitEnergy, conductorCoupling } from '../circuits';
+import { circuitEnergy, conductorAngle, conductorCoupling, forceDirection } from '../circuits';
+import { averageMagneticField, averageRegionElectricField } from '../fields';
 import type { WorldState } from '../types';
 import { formatNum, pushLeverTorque, targetSubscript, type ForceLaw } from './core';
 
 /**
- * 電磁気学: 一様な電場・磁場と、電荷どうしのクーロン力、磁場の中の電流が受ける力。
+ * 電磁気学: 一様な場と区切った場、電荷どうしのクーロン力、電流どうしの力、
+ * 磁場の中の電流が受ける力。
  * 剛体の電荷は重心に集まっているものとして扱う（一様に帯電していれば、一様な場からの
  * トルクは 0 になるので、電場・磁場についてはこの扱いで厳密）。
  */
@@ -17,27 +19,34 @@ interface Charge {
   q: number;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   mass: number;
   movable: boolean;
 }
+
+/** これから進む dt のあいだに通る道のりの終点 */
+const pathEnd = (c: Charge, dt = 0) => ({ x: c.x + c.vx * dt, y: c.y + c.vy * dt });
 
 function collectCharges(world: WorldState): Charge[] {
   const out: Charge[] = [];
   world.particles.forEach((p, index) => {
     if (p.charge) {
-      const { x, y, mass } = p;
-      out.push({ kind: 'particle', index, q: p.charge, x, y, mass, movable: !p.isFixed });
+      const { x, y, vx, vy, mass } = p;
+      out.push({ kind: 'particle', index, q: p.charge, x, y, vx, vy, mass, movable: !p.isFixed });
     }
   });
   world.bodies.forEach((b, index) => {
     if (b.charge) {
-      const { x, y, mass } = b;
+      const { x, y, vx, vy, mass } = b;
       out.push({
         kind: 'body',
         index,
         q: b.charge,
         x,
         y,
+        vx,
+        vy,
         mass,
         movable: b.motionType === 'dynamic',
       });
@@ -75,17 +84,46 @@ const electricField: ForceLaw = {
   },
 };
 
-// --- 一様な磁場 F = qv × B（B は紙面に垂直、手前向きが正） ---
+// --- 区切った電場 F = qE ---
+
+/**
+ * 範囲の端で電場が急に 0 になるので、位置エネルギーを決められない（極板の横から入ると、
+ * 端を越えるだけで食い違う）。そのため、電場がした仕事として数える。
+ */
+const regionElectricField: ForceLaw = {
+  id: 'region-electric-field',
+  label: '区切った電場',
+  isActive: ({ world }) =>
+    world.fieldRegions.some((r) => r.electricX !== 0 || r.electricY !== 0) && hasCharge(world),
+  apply({ world, time, dt }, out) {
+    for (const c of collectCharges(world)) {
+      const e = averageRegionElectricField(world, c, pathEnd(c, dt), time);
+      if (c.kind === 'particle') out.addToParticle(c.index, c.q * e.x, c.q * e.y);
+      else out.addToBody(c.index, c.q * e.x, c.q * e.y, 0);
+    }
+  },
+  describe(_ctx, target, terms) {
+    if (!target.item.charge) return;
+    terms.force.push(
+      `${formatNum(target.item.charge)}\\mathbf{E}_{\\text{region}}(\\mathbf{r}_{${targetSubscript(target)}})`
+    );
+  },
+};
+
+// --- 磁場 F = qv × B（B は紙面に垂直、手前向きが正） ---
 
 const magneticField: ForceLaw = {
   id: 'magnetic-field',
   label: '磁場',
   isWorkless: true,
-  isActive: ({ world }) => world.settings.magneticField !== 0 && hasCharge(world),
-  apply({ world }, out) {
+  isActive: ({ world }) =>
+    (world.settings.magneticField !== 0 || world.fieldRegions.some((r) => r.magnetic !== 0)) &&
+    hasCharge(world),
+  apply({ world, dt }, out) {
     for (const c of collectCharges(world)) {
       if (c.movable && c.mass > 0) {
-        out.addGyration(c.kind, c.index, (c.q * world.settings.magneticField) / c.mass);
+        const field = averageMagneticField(world, c, pathEnd(c, dt));
+        out.addGyration(c.kind, c.index, (c.q * field) / c.mass);
       }
     }
   },
@@ -147,6 +185,61 @@ const coulomb: ForceLaw = {
   },
 };
 
+// --- 紙面に垂直な、平行な電流どうしの力 F = k I₁I₂ / r（導線 1 m あたり） ---
+
+interface Wire {
+  index: number;
+  current: number;
+  x: number;
+  y: number;
+}
+
+function collectWires(world: WorldState): Wire[] {
+  return world.particles.flatMap(({ wireCurrent, x, y }, index) =>
+    wireCurrent ? [{ index, current: wireCurrent, x, y }] : []
+  );
+}
+
+const wireForce: ForceLaw = {
+  id: 'wire-force',
+  label: '電流どうしの力',
+  isActive: ({ world }) =>
+    world.settings.wireK !== 0 && world.particles.filter((p) => p.wireCurrent).length > 1,
+  apply({ world }, out) {
+    const wires = collectWires(world);
+    wires.forEach((a, i) => {
+      for (const b of wires.slice(i + 1)) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        // 同じ向きの電流は引き合う
+        const f =
+          (world.settings.wireK * a.current * b.current) / (dx * dx + dy * dy + COULOMB_SOFTENING_SQ);
+        out.addToParticle(a.index, f * dx, f * dy);
+        out.addToParticle(b.index, -f * dx, -f * dy);
+      }
+    });
+  },
+  /** 電流を一定に保つ電源の仕事も含めた、力を導く位置エネルギー k I₁I₂ ln r */
+  potential({ world }) {
+    const wires = collectWires(world);
+    let v = 0;
+    wires.forEach((a, i) => {
+      for (const b of wires.slice(i + 1)) {
+        const distSq = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 + COULOMB_SOFTENING_SQ;
+        v += 0.5 * world.settings.wireK * a.current * b.current * Math.log(distSq);
+      }
+    });
+    return v;
+  },
+  describe(_ctx, target, terms) {
+    if (target.kind !== 'particle' || !target.item.wireCurrent) return;
+    const sub = targetSubscript(target);
+    terms.force.push(
+      `\\sum_{j} \\frac{k\\,I_{${sub}}\\,I_j}{|\\mathbf{r}_j - \\mathbf{r}_{${sub}}|^2}(\\mathbf{r}_j - \\mathbf{r}_{${sub}})`
+    );
+  },
+};
+
 // --- 磁場の中の電流が受ける力 F = BℓI（電流は circuits.ts が決める） ---
 
 const currentForce: ForceLaw = {
@@ -160,8 +253,9 @@ const currentForce: ForceLaw = {
       for (const c of circuit.conductors) {
         const anchor = entities.anchor(c.targetId, c.targetLocal);
         if (!anchor) continue;
-        const force = conductorCoupling(world, c) * circuit.current;
-        out.addAt(anchor, force * Math.cos(c.angle), force * Math.sin(c.angle));
+        const force = conductorCoupling(world, c, anchor) * circuit.current;
+        const angle = conductorAngle(c, anchor);
+        out.addAt(anchor, force * Math.cos(angle), force * Math.sin(angle));
       }
     }
   },
@@ -174,7 +268,9 @@ const currentForce: ForceLaw = {
       for (const c of circuit.conductors) {
         const anchor = entities.anchor(c.targetId, c.targetLocal);
         if (anchor?.target !== target.item) continue;
-        const force = `${formatNum(conductorCoupling(world, c))}I_{${i + 1}}\\hat{\\mathbf{e}}`;
+        const coupling = conductorCoupling(world, c, anchor);
+        if (coupling === 0) continue;
+        const force = `${formatNum(coupling)}I_{${i + 1}}${forceDirection(circuit, c)}`;
         terms.force.push(force);
         pushLeverTorque(terms, anchor, force);
       }
@@ -184,7 +280,9 @@ const currentForce: ForceLaw = {
 
 export const ELECTROMAGNETIC_LAWS: readonly ForceLaw[] = [
   electricField,
+  regionElectricField,
   magneticField,
   coulomb,
+  wireForce,
   currentForce,
 ];
