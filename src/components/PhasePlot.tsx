@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { PhaseAxis } from '../engine/phaseSpace';
 import type { StateHistory } from '../engine/stateHistory';
 import { INK, INK_SOFT, LABEL_FONT, mixColors, PAPER } from '../renderer/sketch';
+import { niceStep } from './axis';
 
 const HEIGHT = 230;
 const MARGIN = { left: 38, right: 18, top: 20, bottom: 30 };
@@ -10,13 +11,6 @@ const ZERO_LINE = '#6fa3a3';
 const OLD_LINE = '#c3cccc';
 /** 線の濃さを何段階に分けるか。新しいほど濃い */
 const SHADES = 8;
-
-/** 1・2・5 × 10^n の、きりのよい目盛りの間隔 */
-function niceStep(span: number, count: number): number {
-  const raw = span / count;
-  const base = 10 ** Math.floor(Math.log10(raw));
-  return base * ([1, 2, 5].find((m) => m * base >= raw) ?? 10);
-}
 
 interface Range {
   min: number;

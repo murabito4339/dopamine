@@ -16,12 +16,14 @@ import type { Particle, RigidBody } from './types';
 export const TENSION = FORCE_LAWS.length;
 export const JOINT = TENSION + 1;
 export const CONTACT = TENSION + 2;
+export const GAS_WALL = TENSION + 3;
 
 export const FORCE_CAUSES: readonly { id: string; label: string }[] = [
   ...FORCE_LAWS.map(({ id, label }) => ({ id, label })),
   { id: 'tension', label: '張力（棒・紐）' },
   { id: 'joint', label: '軸・溝・歯車' },
   { id: 'contact', label: '接触・摩擦' },
+  { id: 'gas-wall', label: '箱の壁（熱・ピストン）' },
 ];
 const CAUSE_COUNT = FORCE_CAUSES.length;
 
@@ -70,6 +72,8 @@ export class ForceProbe {
   /** 直前のフレームの、始めと終わりの保存量 */
   before!: WorldTotals;
   after!: WorldTotals;
+  /** 直前のフレームで、気体の箱の壁が粒子から受けた力積の大きさの合計（箱の ID ごと） */
+  readonly boxImpulses = new Map<string, number>();
   /** 直前のフレームで、ばねが壊れて失われた弾性エネルギー（負の値） */
   breakageEnergy = 0;
 
@@ -123,6 +127,7 @@ export class ForceProbe {
     });
 
     this.used.fill(0);
+    this.boxImpulses.clear();
     this.frameImpulse.fill(0);
     for (const c of this.changes) {
       c.energy = 0;
@@ -145,6 +150,10 @@ export class ForceProbe {
       this.startR[i * 2 + 1] = o.y;
     });
     this.stepImpulse.fill(0);
+  }
+
+  addBoxImpulse(boxId: string, impulse: number): void {
+    this.boxImpulses.set(boxId, (this.boxImpulses.get(boxId) ?? 0) + impulse);
   }
 
   /** 速度を更新する前の状態で、法則ごとの力を測る */
@@ -386,7 +395,7 @@ export function exchangesEnergy(cause: number, ctx: ForceContext): boolean {
   const { world } = ctx;
   // 動きの決まった剛体は、つながった相手に仕事をする
   const isDriven = world.bodies.some((b) => b.motionType === 'kinematic');
-  if (cause === CONTACT) return true;
+  if (cause === CONTACT || cause === GAS_WALL) return true;
   if (cause === TENSION) return isDriven || world.ropes.length + world.pulleys.length > 0;
   if (cause === JOINT) {
     return (

@@ -177,6 +177,7 @@ export const PRESET_FIELDS: { title: string; categories: PresetCategory[] }[] = 
     ],
   },
   { title: '電磁気学', categories: ['電磁気学'] },
+  { title: '熱・統計', categories: ['気体'] },
   { title: '座標系', categories: ['座標系'] },
 ];
 
@@ -259,6 +260,7 @@ const emptyLinks = {
   hinges: [],
   sliders: [],
   gears: [],
+  gasBoxes: [],
   thrusters: [],
 };
 
@@ -576,6 +578,7 @@ const PRESET_STATES: Record<string, WorldState> = {
       },
     ],
     thrusters: [],
+    gasBoxes: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 200 },
@@ -604,6 +607,7 @@ const PRESET_STATES: Record<string, WorldState> = {
     sliders: [],
     gears: [],
     thrusters: [],
+    gasBoxes: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 160 },
@@ -724,6 +728,7 @@ const PRESET_STATES: Record<string, WorldState> = {
       },
     ],
     thrusters: [],
+    gasBoxes: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 180 },
@@ -822,6 +827,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         manualActive: false,
       },
     ],
+    gasBoxes: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, airDrag: 0.25, substeps: 20, maxTrailLength: 180 },

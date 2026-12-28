@@ -22,6 +22,8 @@ export interface Particle {
   color: string;
   radius: number;
   trail: TrailPoint[];
+  /** 気体の箱が作った粒子なら、その箱の ID。軌跡は残さない */
+  gasBoxId?: string;
 }
 
 export type BodyShape =
@@ -228,6 +230,23 @@ export interface WallCurve {
   color: string;
 }
 
+/** 気体を閉じ込める長方形の箱。右の壁はピストンとして動く */
+export interface GasBox {
+  id: string;
+  /** 左下の角 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** ピストンが向かう幅 (m) と、その速さ (m/s) */
+  targetWidth: number;
+  pistonSpeed: number;
+  /** 壁の温度 kT (J)。省略時は熱を通さず、粒子を同じ速さではね返す */
+  wallTemperature?: number;
+  /** 乱数の状態（計算が自動で更新する） */
+  randomState: number;
+}
+
 /** 運動方程式を立てる座標系: 慣性系・回転系・並進加速系 */
 export type FrameKind = 'inertial' | 'rotating' | 'accelerating';
 
@@ -285,5 +304,6 @@ export interface WorldState {
   thrusters: Thruster[];
   walls: WallLine[];
   curves: WallCurve[];
+  gasBoxes: GasBox[];
   settings: WorldSettings;
 }

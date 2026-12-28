@@ -1,9 +1,11 @@
 import { createFieldSettings } from './fieldSettings';
+import { addGasParticles, createGasBox } from './gas';
 import { localToWorld } from './links';
 import { hueInk, INKS } from './palette';
 import type {
   BodyShape,
   FieldSettings,
+  GasBox,
   HingeJoint,
   Particle,
   RigidBody,
@@ -34,6 +36,7 @@ export type PresetCategory =
   | '剛体・積み木'
   | '機械・からくり'
   | '電磁気学'
+  | '気体'
   | '座標系';
 
 export interface PresetCamera {
@@ -105,6 +108,7 @@ function world({ settings, ...parts }: WorldParts): WorldState {
     thrusters: [],
     walls: [],
     curves: [],
+    gasBoxes: [],
     ...parts,
     settings: { ...DEFAULT_SETTINGS, ...createFieldSettings(), ...settings },
   };
@@ -1767,6 +1771,66 @@ function terminalVelocity(): WorldState {
   });
 }
 
+// --- 気体 ---
+
+/** 箱だけの世界。重力はなく、粒子は箱の中で飛び回る */
+function gasWorld(gasBoxes: GasBox[], settings: Partial<WorldSettings> = {}): WorldState {
+  return world({ gasBoxes, settings: { gravityEnabled: false, ...settings } });
+}
+
+function maxwellGas(): WorldState {
+  const box = createGasBox('gas', -1.8, -0.9, 3.6, 2.4);
+  const w = gasWorld([box]);
+  addGasParticles(w, box, 140, 0.5);
+  return w;
+}
+
+function pistonGas(): WorldState {
+  const box = createGasBox('gas', -1.7, -0.7, 3.2, 2);
+  const w = gasWorld([box]);
+  addGasParticles(w, box, 100, 0.4);
+  box.targetWidth = 1.6;
+  box.pistonSpeed = 0.1;
+  return w;
+}
+
+function boyleGas(): WorldState {
+  const narrow = createGasBox('narrow', -2, -0.7, 1.1, 2);
+  const wide = createGasBox('wide', -0.4, -0.7, 2.2, 2);
+  const w = gasWorld([narrow, wide]);
+  for (const box of [narrow, wide]) addGasParticles(w, box, 50, 0.5);
+  return w;
+}
+
+function heatedGas(): WorldState {
+  const box = createGasBox('gas', -1.5, -0.7, 3, 2);
+  const w = gasWorld([box]);
+  addGasParticles(w, box, 100, 0.1);
+  box.wallTemperature = 1;
+  return w;
+}
+
+function mixingGas(): WorldState {
+  const [left, bottom, width, height] = [-1.7, -0.8, 3.4, 2.2];
+  // 半分の箱を左右に置いて詰めてから、1 つの箱に広げる
+  const box = createGasBox('gas', left, bottom, width / 2, height);
+  const w = gasWorld([box]);
+  addGasParticles(w, box, 60, 1);
+  box.x = left + width / 2;
+  addGasParticles(w, box, 40, 0.1, { mass: 0.5, radius: 8, color: INKS.magenta });
+  box.x = left;
+  box.width = box.targetWidth = width;
+  return w;
+}
+
+function atmosphereGas(): WorldState {
+  const box = createGasBox('gas', -1.1, -1.3, 2.2, 3.2);
+  const w = gasWorld([box], { gravityEnabled: true });
+  box.wallTemperature = 0.6;
+  addGasParticles(w, box, 120, 0.6);
+  return w;
+}
+
 export const GALLERY_PRESETS: GalleryPreset[] = [
   {
     id: 'piston-crank',
@@ -2127,5 +2191,47 @@ export const GALLERY_PRESETS: GalleryPreset[] = [
     category: '機械・からくり',
     description: '棒と関節だけで、円運動 (黄) を完全な直線運動 (ピンク) に変えるからくり。1864年に発明されました。',
     build: peaucellier,
+  },
+  {
+    id: 'gas-maxwell',
+    name: '速さの分布 (マクスウェル分布)',
+    category: '気体',
+    description: '140個の粒子が、全員同じ速さで飛び始めます。ぶつかり合ううちに速い粒子と遅い粒子に分かれ、決まった形の分布に落ち着きます。',
+    build: maxwellGas,
+  },
+  {
+    id: 'gas-piston',
+    name: 'ピストンで気体を押し縮める',
+    category: '気体',
+    description: '熱を通さない箱を、右のピストンがゆっくり半分に縮めます。粒子は近づいてくる壁にはね返されて速くなり、温度も圧力も上がります。',
+    build: pistonGas,
+  },
+  {
+    id: 'gas-boyle',
+    name: '広さと圧力 (ボイルの法則)',
+    category: '気体',
+    description: '同じ数・同じ温度の気体を、広さが2倍違う箱に入れました。狭い箱の圧力は、広い箱のおよそ2倍になります。',
+    build: boyleGas,
+  },
+  {
+    id: 'gas-heating',
+    name: '壁で温める気体',
+    category: '気体',
+    description: '冷たい気体を、熱い壁の箱に入れました。壁に触れた粒子から速くなり、やがて全体が壁と同じ温度になります。',
+    build: heatedGas,
+  },
+  {
+    id: 'gas-mixing',
+    name: '熱い気体と冷たい気体',
+    category: '気体',
+    description: '軽くて熱い粒子（青）と、重くて冷たい粒子（赤紫）を混ぜます。同じ温度になっても、重い粒子のほうがゆっくり動きます。',
+    build: mixingGas,
+  },
+  {
+    id: 'gas-atmosphere',
+    name: '重力と気体 (大気の濃さ)',
+    category: '気体',
+    description: '重力のある箱の気体は、下ほど濃く、上ほど薄くなります。温度を上げると、粒子が高い所まで広がります。',
+    build: atmosphereGas,
   },
 ];

@@ -1,7 +1,8 @@
 import type { ForceContext } from './forces';
+import { GasMonitor } from './gasMonitor';
 import { EntityIndex } from './links';
 import { exchangesEnergy, FORCE_CAUSES, ForceProbe, type ForceReading } from './probe';
-import { stepPhysics } from './solver';
+import { MAX_FRAME_SECONDS, stepPhysics } from './solver';
 import { StateHistory } from './stateHistory';
 import { measureTotals, type WorldTotals } from './totals';
 import type { WorldState } from './types';
@@ -40,6 +41,7 @@ const noChanges = (): Changes => ({ energy: 0, momentumX: 0, momentumY: 0, angul
 
 export class RunRecorder {
   readonly history = new StateHistory(HISTORY_FRAMES);
+  readonly gas = new GasMonitor();
   private readonly probe = new ForceProbe();
   private start: WorldTotals;
   private latest: WorldTotals;
@@ -60,6 +62,7 @@ export class RunRecorder {
   /** 別のワールドになった。記録をすべて捨てる */
   reset(world: WorldState): void {
     this.history.clear();
+    this.gas.reset();
     this.rebase(world);
   }
 
@@ -108,6 +111,7 @@ export class RunRecorder {
     stepPhysics(world, dt, probe);
     this.forces = probe.readForces();
     this.history.record(world);
+    this.gas.record(world, probe, Math.min(dt, MAX_FRAME_SECONDS));
 
     const ctx = contextOf(world);
     for (const key of QUANTITY_KEYS) {

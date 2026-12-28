@@ -102,6 +102,16 @@ const TOOL_ICONS: Record<ToolType, ReactNode> = {
       {dot(12, 12, 2.2)}
     </>
   ),
+  'gas-box': (
+    <>
+      <path d="M17 5H3v14h14M17 4v16M17 12h4.5" />
+      {dot(6.5, 9, 1.4)}
+      {dot(12.5, 8, 1.4)}
+      {dot(9, 13, 1.4)}
+      {dot(13.5, 15.5, 1.4)}
+      {dot(6, 16, 1.4)}
+    </>
+  ),
 };
 
 const FRAME_ICONS: Record<FrameKind, ReactNode> = {

@@ -25,6 +25,7 @@ import type {
   WorldState,
 } from '../engine/types';
 import type { Selection } from './CanvasView';
+import { GasBoxEditor } from './GasBoxEditor';
 import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
 
 interface InspectorProps {
@@ -146,6 +147,10 @@ export function Inspector({
       : null;
   const gear =
     selection?.kind === 'gear' ? world.gears.find((g) => g.id === selection.id) ?? null : null;
+  const gasBox =
+    selection?.kind === 'gas-box'
+      ? world.gasBoxes.find((b) => b.id === selection.id) ?? null
+      : null;
   const thruster =
     selection?.kind === 'thruster'
       ? world.thrusters.find((th) => th.id === selection.id) ?? null
@@ -257,6 +262,7 @@ export function Inspector({
     hinge ||
     slider ||
     gear ||
+    gasBox ||
     thruster;
 
   const title = particle
@@ -275,6 +281,8 @@ export function Inspector({
     ? gear.kind === 'mesh'
       ? '歯車のかみ合わせ'
       : 'ベルト'
+    : gasBox
+    ? '気体の箱'
     : thruster
     ? 'スラスター'
     : wall
@@ -1084,6 +1092,8 @@ export function Inspector({
             )}
           </div>
         )}
+
+        {gasBox && <GasBoxEditor world={world} box={gasBox} onMutate={onMutateWorld} />}
 
         {/* 直線壁編集 */}
         {wall && (

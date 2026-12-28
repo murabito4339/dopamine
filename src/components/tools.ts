@@ -25,6 +25,7 @@ export type ToolType =
   | 'charge-fixed-negative'
   | 'electric-field'
   | 'magnetic-field'
+  | 'gas-box'
   | 'delete';
 
 export interface ToolMeta {
@@ -136,9 +137,23 @@ const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
   },
 ];
 
+const STATISTICS_GROUPS: ToolGroup[] = [
+  {
+    title: '気体',
+    tools: [
+      {
+        id: 'gas-box',
+        label: '気体の箱',
+        hint: 'ドラッグした大きさの箱に、飛び回る粒子を詰める。クリックだけなら標準の大きさ',
+      },
+    ],
+  },
+];
+
 export const TOOL_FIELDS: ToolField[] = [
   { title: '力学', groups: MECHANICS_GROUPS },
   { title: '電磁気学', groups: ELECTROMAGNETISM_GROUPS },
+  { title: '熱・統計', groups: STATISTICS_GROUPS },
 ];
 
 /** 座標系の選択肢。ツールではなくワールドの設定を切り替える */

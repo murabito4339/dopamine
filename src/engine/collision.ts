@@ -1,6 +1,6 @@
 import { collideBodyWithPolyline } from './polylineCollision';
 import { computeBodyInertia, getLocalVertices, getWorldVertices } from './rigidBodyUtils';
-import type { Particle, RigidBody, Vec2, WorldState } from './types';
+import type { Particle, RigidBody, Vec2, WallLine, WorldState } from './types';
 
 export const PARTICLE_METERS_PER_PX = 1 / 130;
 
@@ -120,7 +120,7 @@ const STATIC_ACTOR: Actor = {
   syncBack() {},
 };
 
-export function getParticlePhysicalRadius(p: Particle): number {
+export function getParticlePhysicalRadius(p: { radius: number }): number {
   return Math.max(0.03, p.radius * PARTICLE_METERS_PER_PX);
 }
 
@@ -524,23 +524,49 @@ function solveManifolds(manifolds: Manifold[]): void {
     }
   }
 
-  // めり込みの位置補正
-  for (const m of manifolds) {
-    const { a, b, normalX: nx, normalY: ny, contacts } = m;
-    const invMassSum = a.invMass + b.invMass;
-    if (invMassSum <= 0) continue;
+  for (const m of manifolds) correctPenetration(m);
+}
 
-    let maxPen = 0;
-    for (const c of contacts) {
-      if (c.penetration > maxPen) maxPen = c.penetration;
-    }
-    const corrMag =
-      (Math.max(0, maxPen - POSITION_SLOP) / invMassSum) * POSITION_CORRECTION_PERCENT;
-    if (corrMag <= 0) continue;
+/** めり込みの位置補正 */
+function correctPenetration({ a, b, normalX: nx, normalY: ny, contacts }: Manifold): void {
+  const invMassSum = a.invMass + b.invMass;
+  if (invMassSum <= 0) return;
 
-    a.shiftPosition(-corrMag * a.invMass * nx, -corrMag * a.invMass * ny);
-    b.shiftPosition(corrMag * b.invMass * nx, corrMag * b.invMass * ny);
+  let maxPen = 0;
+  for (const c of contacts) {
+    if (c.penetration > maxPen) maxPen = c.penetration;
   }
+  const corrMag =
+    (Math.max(0, maxPen - POSITION_SLOP) / invMassSum) * POSITION_CORRECTION_PERCENT;
+  if (corrMag <= 0) return;
+
+  a.shiftPosition(-corrMag * a.invMass * nx, -corrMag * a.invMass * ny);
+  b.shiftPosition(corrMag * b.invMass * nx, corrMag * b.invMass * ny);
+}
+
+/**
+ * 気体の粒子の衝突。1 組ずつ、エネルギーを失わない衝突として解く。
+ * まとめて反復して解くと、混み合ったときに気体が少しずつ熱くなる。
+ */
+function bounceElastically(manifolds: Manifold[]): void {
+  for (const m of manifolds) {
+    const { a, b, normalX: nx, normalY: ny } = m;
+    for (const c of m.contacts) {
+      const [rax, ray, rbx, rby] = [c.x - a.x, c.y - a.y, c.x - b.x, c.y - b.y];
+      const vn =
+        (b.vx - b.omega * rby - a.vx + a.omega * ray) * nx +
+        (b.vy + b.omega * rbx - a.vy - a.omega * rax) * ny;
+      if (vn >= 0) continue;
+      const ran = rax * ny - ray * nx;
+      const rbn = rbx * ny - rby * nx;
+      const j =
+        (-2 * vn) /
+        (a.invMass + b.invMass + ran * ran * a.invInertia + rbn * rbn * b.invInertia);
+      a.applyImpulse(-j * nx, -j * ny, rax, ray);
+      b.applyImpulse(j * nx, j * ny, rbx, rby);
+    }
+  }
+  for (const m of manifolds) correctPenetration(m);
 }
 
 /** 剛体と、直線壁または曲線台との接触 */
@@ -578,32 +604,61 @@ function detectBodyVsSurface(
 }
 
 /**
+ * 触れているかもしれない質点の組を、添字の順で返す。
+ * 左端の順に並べ、横に重なる相手とだけ比べるので、総当たりより速い。
+ */
+function findNearbyParticles(particles: readonly Particle[]): [number, number][] {
+  const spans = particles
+    .map((p, index) => {
+      const r = getParticlePhysicalRadius(p);
+      return { index, y: p.y, r, left: p.x - r, right: p.x + r };
+    })
+    .sort((a, b) => a.left - b.left);
+  const pairs: [number, number][] = [];
+  for (let a = 0; a < spans.length; a++) {
+    const sa = spans[a];
+    for (let b = a + 1; b < spans.length && spans[b].left <= sa.right; b++) {
+      const sb = spans[b];
+      if (Math.abs(sa.y - sb.y) > sa.r + sb.r) continue;
+      pairs.push(sa.index < sb.index ? [sa.index, sb.index] : [sb.index, sa.index]);
+    }
+  }
+  // 解く順番で結果がわずかに変わるため、いつも同じ順にそろえる
+  return pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+}
+
+/**
  * ワールド内の質点・剛体間の衝突と、剛体と壁・曲線台の衝突を検出して解決する。
  * （質点と壁・曲線台の衝突は solver.ts で個別に処理する）
+ * walls は剛体が当たる直線の壁で、気体の箱の壁も含む。
  */
-export function resolveAllCollisions(world: WorldState): void {
-  const { particles, bodies, walls, curves, settings } = world;
+export function resolveAllCollisions(world: WorldState, walls: readonly WallLine[]): void {
+  const { particles, bodies, curves, settings } = world;
   const particleActors = particles.map(makeParticleActor);
   const bodyActors = bodies.map(makeRigidBodyActor);
   const manifolds: Manifold[] = [];
 
+  // 気体の粒子は、設定によらず、いつもエネルギーを失わずにぶつかる
+  const isGas = particles.map((p) => p.gasBoxId !== undefined);
+  const gasManifolds: Manifold[] = [];
+
   // 1. 質点 vs 質点
-  if (settings.particleCollisionsEnabled) {
-    for (let i = 0; i < particles.length; i++) {
-      for (let j = i + 1; j < particles.length; j++) {
-        const pa = particleActors[i];
-        const pb = particleActors[j];
-        if (pa.invMass === 0 && pb.invMass === 0) continue;
-        const m = detectCircleVsCircle(
-          pa,
-          getParticlePhysicalRadius(particles[i]),
-          pb,
-          getParticlePhysicalRadius(particles[j]),
-          settings.particleRestitution,
-          settings.particleFriction
-        );
-        if (m) manifolds.push(m);
-      }
+  if (settings.particleCollisionsEnabled || isGas.includes(true)) {
+    for (const [i, j] of findNearbyParticles(particles)) {
+      const isGasPair = isGas[i] || isGas[j];
+      if (!isGasPair && !settings.particleCollisionsEnabled) continue;
+      const pa = particleActors[i];
+      const pb = particleActors[j];
+      if (pa.invMass === 0 && pb.invMass === 0) continue;
+      const m = detectCircleVsCircle(
+        pa,
+        getParticlePhysicalRadius(particles[i]),
+        pb,
+        getParticlePhysicalRadius(particles[j]),
+        settings.particleRestitution,
+        settings.particleFriction
+      );
+      if (m) (isGasPair ? gasManifolds : manifolds).push(m);
     }
   }
 
@@ -622,7 +677,7 @@ export function resolveAllCollisions(world: WorldState): void {
         body.shape.kind === 'circle'
           ? detectCircleVsCircle(pa, pRadius, ba, body.shape.radius, restitution, friction)
           : detectCircleVsPolygon(pa, pRadius, ba, body, restitution, friction);
-      if (m) manifolds.push(m);
+      if (m) (isGas[i] ? gasManifolds : manifolds).push(m);
     }
   }
 
@@ -708,6 +763,7 @@ export function resolveAllCollisions(world: WorldState): void {
   }
 
   solveManifolds(manifolds);
+  bounceElastically(gasManifolds);
 
   for (const a of particleActors) a.syncBack();
   for (const a of bodyActors) a.syncBack();

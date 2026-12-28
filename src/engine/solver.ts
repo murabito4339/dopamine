@@ -4,13 +4,16 @@ import { buildPointConstraints, preparePointConstraint, solvePointConstraint } f
 import { accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
 import { EntityIndex } from './links';
-import { CONTACT, JOINT, type ForceProbe } from './probe';
+import { bounceInGasBox, bounceOffGasBox, gasBoxWalls, isInGasBox, movePiston } from './gas';
+import { CONTACT, GAS_WALL, JOINT, type ForceProbe } from './probe';
 import { computeBodyInertia } from './rigidBodyUtils';
 import type { Particle, TrailPoint, Vec2, WorldState } from './types';
 
 /** 位置の拘束は、ずれがこれより小さくなるまで繰り返す (m)。途中でやめるとエネルギーがずれる */
 const CONSTRAINT_TOLERANCE = 1e-9;
 const MAX_CONSTRAINT_ITERATIONS = 30;
+/** 1 フレームで進める時間の上限 (s)。タブを切り替えて戻ったときの暴走を防ぐ */
+export const MAX_FRAME_SECONDS = 1 / 30;
 const RESTING_VELOCITY_THRESHOLD = 0.22;
 
 function closestPointOnSegment(
@@ -215,10 +218,10 @@ function kickVelocity(
 
 /** ワールドを 1 フレーム進める。probe を渡すと、力と保存量の変化を測る（動きは変わらない） */
 export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe): void {
-  const dt = Math.min(Math.max(rawDt, 0), 1 / 30);
+  const dt = Math.min(Math.max(rawDt, 0), MAX_FRAME_SECONDS);
   if (dt <= 0) return;
 
-  const { particles, bodies, walls, curves, settings } = world;
+  const { particles, bodies, walls, curves, gasBoxes, settings } = world;
   const substeps = Math.max(1, Math.floor(settings.substeps));
   const subDt = dt / substeps;
 
@@ -338,7 +341,11 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     }
 
     // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
-    resolveAllCollisions(world);
+    const solidWalls =
+      gasBoxes.length > 0 && bodies.length > 0
+        ? [...walls, ...gasBoxes.flatMap(gasBoxWalls)]
+        : walls;
+    resolveAllCollisions(world, solidWalls);
     probe?.captureVelocityChange(CONTACT);
 
     // 6. 回転ジョイント・スライダー・歯車 (joints.ts)
@@ -400,6 +407,24 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       }
       probe?.captureVelocityChange(CONTACT);
     }
+
+    // 8. 気体の箱の壁とピストン (gas.ts)。粒子どうしの衝突と仕事が混ざらないよう、分けて測る
+    if (gasBoxes.length > 0) {
+      probe?.endSubstep();
+      probe?.beginSubstep();
+    }
+    for (const box of gasBoxes) {
+      const isInside = particles.map((p) => isInGasBox(box, p));
+      const pistonVelocity = movePiston(box, subDt);
+      let impulse = 0;
+      particles.forEach((p, i) => {
+        if (p.isFixed) return;
+        if (isInside[i]) impulse += bounceInGasBox(box, p, pistonVelocity);
+        else bounceOffGasBox(box, p, pistonVelocity, settings.particleRestitution);
+      });
+      probe?.addBoxImpulse(box.id, impulse);
+    }
+    if (gasBoxes.length > 0) probe?.captureVelocityChange(GAS_WALL);
     probe?.endSubstep();
   }
 
@@ -414,10 +439,10 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   const trailPoint = ({ x, y }: Vec2): TrailPoint =>
     isRotating ? { x, y, a: world.frameAngle } : { x, y };
 
-  // 8. 軌跡の記録
+  // 9. 軌跡の記録
   if (settings.maxTrailLength > 0) {
     for (const p of particles) {
-      if (p.isFixed) continue;
+      if (p.isFixed || p.gasBoxId) continue;
       p.trail.push(trailPoint(p));
       if (p.trail.length > settings.maxTrailLength) p.trail.shift();
     }

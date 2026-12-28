@@ -8,6 +8,15 @@ import {
 } from '../engine/curveUtils';
 import { areDiscsTouching } from '../engine/joints';
 import {
+  addGasParticles,
+  createGasBox,
+  DEFAULT_KT,
+  gasBoxCapacity,
+  MIN_BOX_SIZE,
+  removeGasBox,
+  setPistonTarget,
+} from '../engine/gas';
+import {
   EntityIndex,
   keepOnSliders,
   refitConnections,
@@ -58,6 +67,7 @@ export type Selection =
   | { kind: 'slider'; id: string }
   | { kind: 'gear'; id: string }
   | { kind: 'thruster'; id: string }
+  | { kind: 'gas-box'; id: string }
   | null;
 
 interface CanvasViewProps {
@@ -84,6 +94,9 @@ const CURVE_MODE_OPTIONS: { value: CurveMode; label: string }[] = [
   { value: 'ramp', label: '台' },
   { value: 'rail', label: 'レール' },
 ];
+
+/** 箱を置いたときの粒子の数 */
+const DEFAULT_GAS_COUNT = 80;
 
 /** 剛体の重心に接続点を吸着させる距離 (px) */
 const CENTER_SNAP_PX = 10;
@@ -229,6 +242,9 @@ export function CanvasView({
   } | null>(null);
 
   const wallDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
+  const gasBoxDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
+  /** ドラッグ中のピストンの箱と、つかんだ点から壁までのずれ */
+  const pistonDraggingRef = useRef<{ boxId: string; offset: number } | null>(null);
 
   const [cursorClass, setCursorClass] = useState('cursor-crosshair');
   const [chainCount, setChainCount] = useState(0);
@@ -259,6 +275,7 @@ export function CanvasView({
     thrusterConnectingRef.current = null;
     fieldDrawingRef.current = null;
     jointDraggingRef.current = null;
+    gasBoxDrawingRef.current = null;
     setChainCount(0);
 
     if (activeTool === 'select') setCursorClass('cursor-grab');
@@ -382,6 +399,7 @@ export function CanvasView({
           | 'rod'
           | 'rope'
           | 'wall'
+          | 'gas-box'
           | 'curve'
           | 'pulley'
           | 'torsion'
@@ -422,6 +440,10 @@ export function CanvasView({
           previewType = 'wall';
           previewStartWorld = wallDrawingRef.current.start;
           previewEndWorld = wallDrawingRef.current.end;
+        } else if (gasBoxDrawingRef.current) {
+          previewType = 'gas-box';
+          previewStartWorld = gasBoxDrawingRef.current.start;
+          previewEndWorld = gasBoxDrawingRef.current.end;
         } else if (tool === 'curve' && hoverWorldRef.current) {
           previewType = 'curve';
           previewCurvePoints = generateCurvePoints(
@@ -451,6 +473,7 @@ export function CanvasView({
           selectedSliderId: sel?.kind === 'slider' ? sel.id : null,
           selectedGearId: sel?.kind === 'gear' ? sel.id : null,
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
+          selectedGasBoxId: sel?.kind === 'gas-box' ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
           connectStartId: connectingRef.current?.start.id ?? null,
@@ -677,6 +700,22 @@ export function CanvasView({
     return null;
   };
 
+  const hitTestGasBox = (sx: number, sy: number): { id: string; isPiston: boolean } | null => {
+    const { width, height } = sizeRef.current;
+    const at = (x: number, y: number) => worldToScreen(x, y, cameraRef.current, width, height);
+    for (const box of [...worldRef.current.gasBoxes].reverse()) {
+      const right = box.x + box.width;
+      const top = box.y + box.height;
+      const corners = [at(right, box.y), at(right, top), at(box.x, top), at(box.x, box.y)];
+      const side = corners.findIndex((a, i) => {
+        const b = corners[(i + 1) % 4];
+        return distPointToSegment(sx, sy, a.x, a.y, b.x, b.y) <= (i === 0 ? 14 : 10);
+      });
+      if (side >= 0) return { id: box.id, isPiston: side === 0 };
+    }
+    return null;
+  };
+
   const hitTestCurveId = (sx: number, sy: number): string | null => {
     const { width, height } = sizeRef.current;
     const cam = cameraRef.current;
@@ -834,6 +873,27 @@ export function CanvasView({
     };
     world.gears.push(gear);
     onSelect({ kind: 'gear', id: gear.id });
+    onWorldMutated();
+  };
+
+  const addGasBox = (from: Vec2, to: Vec2) => {
+    const world = worldRef.current;
+    let [width, height] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
+    let [x, y] = [Math.min(from.x, to.x), Math.min(from.y, to.y)];
+    if (Math.max(width, height) < MIN_BOX_SIZE) {
+      [width, height] = [2.4, 1.8];
+      [x, y] = [from.x - width / 2, from.y - height / 2];
+    }
+    const box = createGasBox(
+      newId('gas'),
+      x,
+      y,
+      Math.max(MIN_BOX_SIZE, width),
+      Math.max(MIN_BOX_SIZE, height)
+    );
+    world.gasBoxes.push(box);
+    addGasParticles(world, box, Math.min(DEFAULT_GAS_COUNT, gasBoxCapacity(box)), DEFAULT_KT);
+    onSelect({ kind: 'gas-box', id: box.id });
     onWorldMutated();
   };
 
@@ -1115,6 +1175,13 @@ export function CanvasView({
         onWorldMutated();
         return;
       }
+      const hitBox = hitTestGasBox(screen.x, screen.y);
+      if (hitBox) {
+        removeGasBox(world, hitBox.id);
+        onSelect(null);
+        onWorldMutated();
+        return;
+      }
       const hitWallId = hitTestWallId(screen.x, screen.y);
       if (hitWallId) {
         world.walls = world.walls.filter((w) => w.id !== hitWallId);
@@ -1142,6 +1209,11 @@ export function CanvasView({
 
     if (activeTool === 'electric-field' || activeTool === 'magnetic-field') {
       fieldDrawingRef.current = { type: activeTool, start: worldPos };
+      return;
+    }
+
+    if (activeTool === 'gas-box') {
+      gasBoxDrawingRef.current = { start: worldPos, end: worldPos };
       return;
     }
 
@@ -1218,6 +1290,16 @@ export function CanvasView({
       return;
     }
 
+    const hitBox = hitTestGasBox(screen.x, screen.y);
+    if (hitBox) {
+      onSelect({ kind: 'gas-box', id: hitBox.id });
+      const box = world.gasBoxes.find((b) => b.id === hitBox.id);
+      if (box && hitBox.isPiston) {
+        pistonDraggingRef.current = { boxId: box.id, offset: box.x + box.width - worldPos.x };
+      }
+      return;
+    }
+
     const hitWallId = hitTestWallId(screen.x, screen.y);
     if (hitWallId) {
       onSelect({ kind: 'wall', id: hitWallId });
@@ -1282,6 +1364,22 @@ export function CanvasView({
 
     if (wallDrawingRef.current) {
       wallDrawingRef.current.end = worldPos;
+      return;
+    }
+
+    if (gasBoxDrawingRef.current) {
+      gasBoxDrawingRef.current.end = worldPos;
+      return;
+    }
+
+    const piston = pistonDraggingRef.current;
+    if (piston) {
+      const world = worldRef.current;
+      const box = world.gasBoxes.find((b) => b.id === piston.boxId);
+      if (box) {
+        setPistonTarget(world, box, worldPos.x + piston.offset - box.x);
+        onWorldMutated();
+      }
       return;
     }
 
@@ -1469,6 +1567,12 @@ export function CanvasView({
       applyFieldDrag(worldPos);
       fieldDrawingRef.current = null;
     }
+
+    if (gasBoxDrawingRef.current) {
+      addGasBox(gasBoxDrawingRef.current.start, worldPos);
+      gasBoxDrawingRef.current = null;
+    }
+    pistonDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
       const { start } = wallDrawingRef.current;

@@ -13,10 +13,11 @@ export const FORCE_GROUPS = [
 export const NET_FORCE_COLOR = INK;
 
 const LINK_CAUSES = new Set(['spring', 'torsion-spring', 'hinge-spring', 'tension', 'joint']);
+const CONTACT_CAUSES = new Set(['contact', 'gas-wall']);
 
 export function forceColor(cause: number): string {
   const { id } = FORCE_CAUSES[cause];
-  if (id === 'contact') return FORCE_GROUPS[2].color;
+  if (CONTACT_CAUSES.has(id)) return FORCE_GROUPS[2].color;
   return LINK_CAUSES.has(id) ? FORCE_GROUPS[1].color : FORCE_GROUPS[0].color;
 }
 
@@ -46,7 +47,7 @@ export class ForceScale {
     for (const { arrows } of forces) {
       for (const a of arrows) {
         const size = Math.hypot(a.fx, a.fy);
-        if (FORCE_CAUSES[a.cause].id === 'contact') contact = Math.max(contact, size);
+        if (CONTACT_CAUSES.has(FORCE_CAUSES[a.cause].id)) contact = Math.max(contact, size);
         else steady = Math.max(steady, size);
       }
     }

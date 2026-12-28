@@ -7,6 +7,7 @@ import { getWorldVertices } from '../engine/rigidBodyUtils';
 import type {
   Breakable,
   CurveMode,
+  GasBox,
   Particle,
   RigidBody,
   TrailPoint,
@@ -58,6 +59,7 @@ export interface RenderOptions {
   selectedSliderId?: string | null;
   selectedGearId?: string | null;
   selectedThrusterId?: string | null;
+  selectedGasBoxId?: string | null;
   hoveredParticleId: string | null;
   hoveredBodyId: string | null;
   connectStartId: string | null;
@@ -77,6 +79,7 @@ export interface RenderOptions {
     | 'hinge'
     | 'joint'
     | 'thruster'
+    | 'gas-box'
     | null;
 }
 
@@ -525,6 +528,55 @@ function drawSliderRail(
   ctx.restore();
 }
 
+/** 気体の箱。動かない 3 辺は斜線、ピストンは破線の輪郭で描く */
+function drawGasBox(
+  ctx: CanvasRenderingContext2D,
+  box: GasBox,
+  selected: boolean,
+  cam: Camera,
+  width: number,
+  height: number
+): void {
+  const at = (x: number, y: number) => worldToScreen(x, y, cam, width, height);
+  const right = box.x + box.width;
+  const top = box.y + box.height;
+  const color = box.wallTemperature === undefined ? INKS.charcoal : INKS.ochre;
+  const walls = [at(right, top), at(box.x, top), at(box.x, box.y), at(right, box.y)];
+
+  ctx.save();
+  drawSurfaceHatch(ctx, walls, color, width / 2);
+  strokePath(ctx, walls, selected ? INK : color, selected ? 4 : 2.2);
+
+  const thickness = 10 / cam.pixelsPerMeter;
+  const pistonAt = (x: number) => [
+    at(x, box.y),
+    at(x, top),
+    at(x + thickness, top),
+    at(x + thickness, box.y),
+    at(x, box.y),
+  ];
+  ctx.setLineDash([5, 3]);
+  strokePath(ctx, pistonAt(right), selected ? INK : color, selected ? 2.5 : 1.5);
+  // 動いているあいだは、行き先も示す
+  if (Math.abs(box.targetWidth - box.width) > 0.01) {
+    ctx.setLineDash([2, 4]);
+    const goal = box.x + box.targetWidth;
+    strokePath(ctx, [at(goal, box.y), at(goal, top)], INK_SOFT, 1.5);
+  }
+  ctx.setLineDash([]);
+  strokePath(ctx, [at(right, box.y), at(right, top)], selected ? INK : color, selected ? 4 : 2.2);
+
+  if (box.wallTemperature !== undefined) {
+    const label = at((box.x + right) / 2, top);
+    ctx.fillStyle = INK;
+    ctx.font = LABEL_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(`壁の温度 kT = ${box.wallTemperature.toFixed(2)} J`, label.x, label.y - 12);
+  }
+  ctx.restore();
+}
+
 export function drawWorld(
   ctx: CanvasRenderingContext2D,
   world: WorldState,
@@ -580,6 +632,10 @@ export function drawWorld(
     drawSurfaceHatch(ctx, ends, w.color, width / 2);
     strokePath(ctx, ends, selected ? INK : w.color, selected ? 4 : 2.2);
     ctx.restore();
+  }
+
+  for (const box of world.gasBoxes) {
+    drawGasBox(ctx, box, box.id === options.selectedGasBoxId, cam, width, height);
   }
 
   // 3. 曲線台（ramp） & レール拘束（rail）
@@ -1008,7 +1064,7 @@ export function drawWorld(
       drawArrow(ctx, sp.x, sp.y, sp.x + v.x * vScale, sp.y - v.y * vScale, VELOCITY_COLOR, 1.6);
     }
 
-    if (options.showLabels) {
+    if (options.showLabels && (!p.gasBoxId || isSelected)) {
       ctx.fillStyle = INK;
       ctx.font = LABEL_FONT;
       ctx.textAlign = 'left';
@@ -1056,6 +1112,24 @@ export function drawWorld(
       ctx.moveTo(s1.x, s1.y);
       ctx.lineTo(s2.x, s2.y);
       ctx.stroke();
+    } else if (
+      options.previewType === 'gas-box' &&
+      options.previewStartWorld &&
+      options.previewEndWorld
+    ) {
+      const { previewStartWorld: from, previewEndWorld: to } = options;
+      strokePath(
+        ctx,
+        [
+          worldToScreen(from.x, from.y, cam, width, height),
+          worldToScreen(to.x, from.y, cam, width, height),
+          worldToScreen(to.x, to.y, cam, width, height),
+          worldToScreen(from.x, to.y, cam, width, height),
+          worldToScreen(from.x, from.y, cam, width, height),
+        ],
+        INK,
+        2
+      );
     } else if (
       (options.previewType === 'wall' ||
         options.previewType === 'hinge' ||

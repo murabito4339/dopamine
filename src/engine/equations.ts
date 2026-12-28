@@ -146,7 +146,8 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     hasBreakableLinks(world) ||
     bodies.some((b) => b.motionType === 'kinematic') ||
     walls.some((w) => w.friction > 0) ||
-    curves.some((c) => c.friction > 0);
+    curves.some((c) => c.friction > 0) ||
+    world.gasBoxes.some((b) => b.wallTemperature !== undefined || b.width !== b.targetWidth);
 
   const hasRampSurfaces =
     walls.length > 0 || curves.some((c) => c.mode === 'ramp') || bodies.length > 0;
@@ -159,8 +160,19 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
   };
 
   // 3. 質点の方程式
-  const particleEqs: EquationEntry[] = particles.map((p) => {
+  // 気体の粒子はどれも同じ形の式になるので、箱と質量ごとに 1 つだけ出す
+  const gasCounts = new Map<string, number>();
+  const gasKind = (p: Particle) => p.gasBoxId && `${p.gasBoxId}|${p.mass}`;
+  const listed = particles.filter((p) => {
+    const kind = gasKind(p);
+    if (!kind) return true;
+    const count = gasCounts.get(kind) ?? 0;
+    gasCounts.set(kind, count + 1);
+    return count === 0;
+  });
+  const particleEqs: EquationEntry[] = listed.map((p) => {
     const sub = p.label;
+    const kind = gasKind(p);
 
     if (p.isFixed) {
       return {
@@ -178,14 +190,14 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
       terms.push(`\\mathbf{N}_{\\text{rail}}`);
     }
 
-    if (hasRampSurfaces || settings.particleCollisionsEnabled) {
+    if (hasRampSurfaces || settings.particleCollisionsEnabled || kind) {
       terms.push(`\\mathbf{F}_{\\text{contact}}`);
     }
 
     return {
       id: p.id,
       kind: 'particle',
-      label: `P${p.label}`,
+      label: kind ? `P${p.label}（気体の粒子 ${gasCounts.get(kind)} 個に共通）` : `P${p.label}`,
       color: p.color,
       latex: `${formatNum(p.mass)}\\ddot{\\mathbf{r}}_{${sub}} = ${joinTerms(terms)}`,
     };

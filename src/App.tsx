@@ -7,6 +7,7 @@ import { ToolBar } from './components/ToolBar';
 import { ToolPalette } from './components/ToolPalette';
 import { TransportBar } from './components/TransportBar';
 import type { ToolType } from './components/tools';
+import { removeGasBox } from './engine/gas';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
 import { createFieldSettings } from './engine/fieldSettings';
 import { removeEntity } from './engine/links';
@@ -124,6 +125,8 @@ export default function App() {
     cameraRef.current = { ...(PRESETS.find((p) => p.id === id)?.camera ?? DEFAULT_CAMERA) };
     recorder.reset(worldRef.current);
     setSelection(null);
+    // 気体は、分布と温度を見るためのもの
+    if (worldRef.current.gasBoxes.length > 0) setRightTab('analysis');
     setEnergyHistory([]);
     syncAnalysis(false);
   };
@@ -173,6 +176,8 @@ export default function App() {
       world.sliders = world.sliders.filter((sl) => sl.id !== sel.id);
     } else if (sel.kind === 'gear') {
       world.gears = world.gears.filter((g) => g.id !== sel.id);
+    } else if (sel.kind === 'gas-box') {
+      removeGasBox(world, sel.id);
     } else if (sel.kind === 'thruster') {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
     }
@@ -222,6 +227,7 @@ export default function App() {
             gears: parsed.gears ?? [],
             thrusters: parsed.thrusters ?? [],
             walls: parsed.walls ?? [],
+            gasBoxes: parsed.gasBoxes ?? [],
             curves: (parsed.curves ?? []).map((c) => ({
               ...c,
               mode: c.mode ?? 'ramp',
@@ -302,11 +308,13 @@ export default function App() {
               selection={selection}
               onSelect={(sel) => {
                 setSelection(sel);
-                // スライダーと歯車は、置いた直後に範囲や種類を決められるようにする
-                const wasJustMade = sel?.kind === 'slider' || sel?.kind === 'gear';
+                // 置いた直後に、範囲や種類を決められるようにする
+                const wasJustMade =
+                  sel?.kind === 'slider' || sel?.kind === 'gear' || sel?.kind === 'gas-box';
                 // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
                 const staysInAnalysis =
-                  rightTab === 'analysis' && (sel?.kind === 'particle' || sel?.kind === 'body');
+                  rightTab === 'analysis' &&
+                  (sel?.kind === 'particle' || sel?.kind === 'body' || sel?.kind === 'gas-box');
                 if (sel && !staysInAnalysis && (activeTool === 'select' || wasJustMade)) {
                   setRightTab('inspector');
                 }
@@ -368,6 +376,8 @@ export default function App() {
                 world={worldRef.current}
                 recorder={recorder}
                 selectedId={selectedEntryId}
+                selectedBoxId={selection?.kind === 'gas-box' ? selection.id : null}
+                onSelectBox={(id) => setSelection({ kind: 'gas-box', id })}
                 onSelect={(kind, id) => setSelection({ kind, id })}
                 showForces={renderFlags.showForces}
                 onToggleForces={() => handleToggleOption('showForces')}

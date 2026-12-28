@@ -4,6 +4,7 @@ import { FORCE_CAUSES } from '../engine/probe';
 import type { QuantityKey, QuantityReport, RunRecorder } from '../engine/recorder';
 import type { WorldState } from '../engine/types';
 import { FORCE_GROUPS, forceColor, formatForce, NET_FORCE_COLOR } from '../renderer/forceArrows';
+import { GasPanel, hasStatistics } from './GasPanel';
 import { PhasePlot } from './PhasePlot';
 import { CheckField, Section, Segmented } from './ui';
 
@@ -11,6 +12,8 @@ interface AnalysisPanelProps {
   world: WorldState;
   recorder: RunRecorder;
   selectedId: string | null;
+  selectedBoxId: string | null;
+  onSelectBox: (id: string) => void;
   onSelect: (kind: 'particle' | 'body', id: string) => void;
   showForces: boolean;
   onToggleForces: () => void;
@@ -38,6 +41,8 @@ export function AnalysisPanel({
   world,
   recorder,
   selectedId,
+  selectedBoxId,
+  onSelectBox,
   onSelect,
   showForces,
   onToggleForces,
@@ -47,7 +52,8 @@ export function AnalysisPanel({
 
   const subjects = [
     ...world.particles
-      .filter((p) => !p.isFixed)
+      // 気体の粒子は多すぎるので、選んだ 1 個だけを並べる
+      .filter((p) => !p.isFixed && (!p.gasBoxId || p.id === selectedId))
       .map((p) => ({ kind: 'particle' as const, id: p.id, color: p.color, name: `質点 P${p.label}` })),
     ...world.bodies
       .filter((b) => b.motionType !== 'static')
@@ -60,6 +66,14 @@ export function AnalysisPanel({
 
   return (
     <div className="text-xs">
+      {hasStatistics(world) && (
+        <GasPanel
+          world={world}
+          monitor={recorder.gas}
+          selectedBoxId={selectedBoxId}
+          onSelectBox={onSelectBox}
+        />
+      )}
       <Section title="保存量">
         <ul className="border-t border-rule">
           {recorder.report().map((q) => (
@@ -153,7 +167,9 @@ export function AnalysisPanel({
         </>
       ) : (
         <p className="border-t border-ink px-4 py-3 text-ink-soft">
-          動く質点か剛体を置くと、力と位相空間のグラフが出ます。
+          {world.gasBoxes.length > 0
+            ? '気体の粒子をクリックすると、その 1 個の力と位相空間のグラフが出ます。'
+            : '動く質点か剛体を置くと、力と位相空間のグラフが出ます。'}
         </p>
       )}
     </div>
