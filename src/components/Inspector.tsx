@@ -6,6 +6,8 @@ import {
   type FamousCurveKind,
 } from '../engine/curveUtils';
 import { loadRatio } from '../engine/breakage';
+import type { CircuitMonitor } from '../engine/circuitMonitor';
+import { pulleyPath } from '../engine/constraints';
 import { areDiscsTouching } from '../engine/joints';
 import { EntityIndex, linkEndLabel, linkTouches, sliderOffsets } from '../engine/links';
 import { computeBodyInertia } from '../engine/rigidBodyUtils';
@@ -19,20 +21,36 @@ import type {
   GearLink,
   KinematicMotion,
   LinkEnds,
+  Pulley,
   Slider,
   ThrusterMode,
   WallCurve,
   WorldState,
 } from '../engine/types';
 import type { Selection } from './CanvasView';
+import { CircuitEditor } from './CircuitEditor';
 import { GasBoxEditor } from './GasBoxEditor';
 import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
 
 interface InspectorProps {
   worldRef: MutableRefObject<WorldState>;
   selection: Selection;
+  circuitMonitor: CircuitMonitor;
   onMutateWorld: () => void;
   onDeleteSelection: (sel: NonNullable<Selection>) => void;
+}
+
+/** 輪の半径を変え、いまの位置で紐がちょうど張る長さにする。輪が両端に届く大きさにはしない */
+function setPulleyRadius(world: WorldState, pulley: Pulley, radius: number): void {
+  const entities = new EntityIndex(world);
+  const a = entities.anchor(pulley.aId, pulley.aLocal);
+  const b = entities.anchor(pulley.bId, pulley.bLocal);
+  const p = entities.anchor(pulley.pulleyId, pulley.pulleyLocal);
+  const path = a && b && p && pulleyPath(a, b, p, radius);
+  if (!path) return;
+  pulley.length = path.length;
+  if (radius > 0) pulley.radius = radius;
+  else delete pulley.radius;
 }
 
 function getShapeLabel(shape: BodyShape): string {
@@ -106,6 +124,7 @@ const CURVE_MODES: { value: CurveMode; label: string }[] = [
 export function Inspector({
   worldRef,
   selection,
+  circuitMonitor,
   onMutateWorld,
   onDeleteSelection,
 }: InspectorProps) {
@@ -150,6 +169,10 @@ export function Inspector({
   const gasBox =
     selection?.kind === 'gas-box'
       ? world.gasBoxes.find((b) => b.id === selection.id) ?? null
+      : null;
+  const circuit =
+    selection?.kind === 'circuit'
+      ? world.circuits.find((c) => c.id === selection.id) ?? null
       : null;
   const thruster =
     selection?.kind === 'thruster'
@@ -263,6 +286,7 @@ export function Inspector({
     slider ||
     gear ||
     gasBox ||
+    circuit ||
     thruster;
 
   const title = particle
@@ -283,6 +307,8 @@ export function Inspector({
       : 'ベルト'
     : gasBox
     ? '気体の箱'
+    : circuit
+    ? '回路'
     : thruster
     ? 'スラスター'
     : wall
@@ -726,16 +752,28 @@ export function Inspector({
                   : '動滑車'}
               </span>
             </div>
-            <NumberField
-              label="総ロープ長 L (m)"
-              value={pulley.length}
-              step={0.05}
-              min={0.1}
-              onChange={(v) => {
-                pulley.length = Math.max(0.1, v);
-                onMutateWorld();
-              }}
-            />
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+              <NumberField
+                label="総ロープ長 L (m)"
+                value={pulley.length}
+                step={0.05}
+                min={0.1}
+                onChange={(v) => {
+                  pulley.length = Math.max(0.1, v);
+                  onMutateWorld();
+                }}
+              />
+              <NumberField
+                label="輪の半径 (m)"
+                value={pulley.radius ?? 0}
+                step={0.05}
+                min={0}
+                onChange={(v) => {
+                  setPulleyRadius(world, pulley, Math.max(0, v));
+                  onMutateWorld();
+                }}
+              />
+            </div>
           </div>
         )}
 
@@ -1094,6 +1132,14 @@ export function Inspector({
         )}
 
         {gasBox && <GasBoxEditor world={world} box={gasBox} onMutate={onMutateWorld} />}
+        {circuit && (
+          <CircuitEditor
+            world={world}
+            circuit={circuit}
+            monitor={circuitMonitor}
+            onMutate={onMutateWorld}
+          />
+        )}
 
         {/* 直線壁編集 */}
         {wall && (

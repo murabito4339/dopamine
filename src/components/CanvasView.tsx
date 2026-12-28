@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { createCircuit } from '../engine/circuits';
 import { getParticlePhysicalRadius } from '../engine/collision';
 import {
   CURVE_KIND_META,
@@ -29,6 +30,8 @@ import { getWorldVertices } from '../engine/rigidBodyUtils';
 import type { RunRecorder } from '../engine/recorder';
 import type {
   BodyShape,
+  Circuit,
+  Conductor,
   CurveMode,
   HingeJoint,
   LinkEnds,
@@ -45,6 +48,7 @@ import type {
 } from '../engine/types';
 import {
   drawWorld,
+  getCircuitFrame,
   getGearShape,
   getSliderRail,
   getViewRotation,
@@ -68,6 +72,7 @@ export type Selection =
   | { kind: 'gear'; id: string }
   | { kind: 'thruster'; id: string }
   | { kind: 'gas-box'; id: string }
+  | { kind: 'circuit'; id: string }
   | null;
 
 interface CanvasViewProps {
@@ -233,9 +238,9 @@ export function CanvasView({
     start: Vec2;
   } | null>(null);
 
-  /** スライダーと歯車: 対象から向き・相手へのドラッグ */
+  /** スライダー・歯車・導線: 対象から向き・相手へのドラッグ */
   const jointDraggingRef = useRef<{
-    type: 'slider' | 'gear';
+    type: 'slider' | 'gear' | 'coil' | 'bar';
     end: LinkEnd;
     startWorld: Vec2;
     currentWorld: Vec2;
@@ -245,6 +250,8 @@ export function CanvasView({
   const gasBoxDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
   /** ドラッグ中のピストンの箱と、つかんだ点から壁までのずれ */
   const pistonDraggingRef = useRef<{ boxId: string; offset: number } | null>(null);
+  /** ドラッグ中の回路図と、つかんだ点から中心までのずれ */
+  const circuitDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
 
   const [cursorClass, setCursorClass] = useState('cursor-crosshair');
   const [chainCount, setChainCount] = useState(0);
@@ -474,6 +481,7 @@ export function CanvasView({
           selectedGearId: sel?.kind === 'gear' ? sel.id : null,
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           selectedGasBoxId: sel?.kind === 'gas-box' ? sel.id : null,
+          selectedCircuitId: sel?.kind === 'circuit' ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
           connectStartId: connectingRef.current?.start.id ?? null,
@@ -660,7 +668,7 @@ export function CanvasView({
       const sa = worldToScreen(a.x, a.y, cam, width, height);
       const sb = worldToScreen(b.x, b.y, cam, width, height);
       if (
-        Math.hypot(sx - sp.x, sy - sp.y) <= 16 ||
+        Math.hypot(sx - sp.x, sy - sp.y) <= Math.max(16, (pl.radius ?? 0) * cam.pixelsPerMeter) ||
         distPointToSegment(sx, sy, sa.x, sa.y, sp.x, sp.y) <= 9 ||
         distPointToSegment(sx, sy, sp.x, sp.y, sb.x, sb.y) <= 9
       ) {
@@ -695,6 +703,23 @@ export function CanvasView({
       const s2 = worldToScreen(w.x2, w.y2, cam, width, height);
       if (distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 10) {
         return w.id;
+      }
+    }
+    return null;
+  };
+
+  const hitTestCircuit = (sx: number, sy: number): Circuit | null => {
+    const { width, height } = sizeRef.current;
+    for (const circuit of [...worldRef.current.circuits].reverse()) {
+      const f = getCircuitFrame(circuit, cameraRef.current, width, height);
+      const margin = 12;
+      if (
+        sx >= f.left - margin &&
+        sx <= f.right + margin &&
+        sy >= f.top - margin &&
+        sy <= f.bottom + margin
+      ) {
+        return circuit;
       }
     }
     return null;
@@ -873,6 +898,42 @@ export function CanvasView({
     };
     world.gears.push(gear);
     onSelect({ kind: 'gear', id: gear.id });
+    onWorldMutated();
+  };
+
+  /** 物体に導線を付ける。target が回路図の上なら、その回路に直列につなぐ */
+  const addConductor = (kind: 'coil' | 'bar', end: LinkEnd, start: Vec2, target: Vec2) => {
+    const world = worldRef.current;
+    const { width, height } = sizeRef.current;
+    const screen = worldToScreen(target.x, target.y, cameraRef.current, width, height);
+    const dx = target.x - start.x;
+    const dy = target.y - start.y;
+    const isDirected = Math.hypot(dx, dy) >= MIN_DIRECTION_DRAG;
+    const existing = isDirected ? hitTestCircuit(screen.x, screen.y) : null;
+    const previous = existing?.conductors.at(-1);
+
+    let angle = isDirected ? Math.atan2(dy, dx) : Math.PI / 2;
+    // 2 本目の棒はレールの向かい側とみなす。輪を一周すると、電流の向きが逆になる
+    if (existing) angle = previous ? previous.angle + (kind === 'bar' ? Math.PI : 0) : Math.PI / 2;
+
+    const conductor: Conductor = {
+      targetId: end.id,
+      targetLocal: end.local,
+      angle,
+      shape: kind === 'coil' ? { kind, turns: 10, radius: 0.1 } : { kind, length: 0.6 },
+    };
+    // 導体棒は全体の一様な磁場を使う。まだ磁場がなければ、導線の所だけに磁場を置く
+    if (kind === 'coil') conductor.field = 0.2;
+    else if (world.settings.magneticField === 0) conductor.field = 1;
+
+    let circuit = existing;
+    if (circuit) {
+      circuit.conductors.push(conductor);
+    } else {
+      circuit = createCircuit(newId('ci'), start.x + 1.1, start.y - 0.75, [conductor]);
+      world.circuits.push(circuit);
+    }
+    onSelect({ kind: 'circuit', id: circuit.id });
     onWorldMutated();
   };
 
@@ -1090,10 +1151,29 @@ export function CanvasView({
       return;
     }
 
-    if (activeTool === 'slider' || activeTool === 'gear') {
+    if (activeTool === 'circuit') {
+      const hit = hitTestCircuit(screen.x, screen.y);
+      if (!hit) {
+        const circuit = createCircuit(newId('ci'), worldPos.x, worldPos.y, []);
+        circuit.source = { kind: 'dc', voltage: 3 };
+        world.circuits.push(circuit);
+        onWorldMutated();
+        onSelect({ kind: 'circuit', id: circuit.id });
+      } else {
+        onSelect({ kind: 'circuit', id: hit.id });
+      }
+      return;
+    }
+
+    if (
+      activeTool === 'slider' ||
+      activeTool === 'gear' ||
+      activeTool === 'coil' ||
+      activeTool === 'bar'
+    ) {
       const isDisc = hitB?.shape.kind === 'circle';
       const end =
-        activeTool === 'slider'
+        activeTool !== 'gear'
           ? pickLinkEnd(hitP, hitB, worldPos)
           : hitB && isDisc
             ? { id: hitB.id, local: { x: 0, y: 0 } }
@@ -1172,6 +1252,13 @@ export function CanvasView({
         return;
       }
       if (hitTestLinkAndDelete(screen.x, screen.y)) {
+        onWorldMutated();
+        return;
+      }
+      const hitCircuit = hitTestCircuit(screen.x, screen.y);
+      if (hitCircuit) {
+        world.circuits = world.circuits.filter((c) => c !== hitCircuit);
+        if (selection?.kind === 'circuit' && selection.id === hitCircuit.id) onSelect(null);
         onWorldMutated();
         return;
       }
@@ -1269,6 +1356,16 @@ export function CanvasView({
       if (isPlaying && hitB.motionType === 'dynamic') {
         hitB.motionType = 'static';
       }
+      return;
+    }
+
+    const hitCircuit = hitTestCircuit(screen.x, screen.y);
+    if (hitCircuit) {
+      onSelect({ kind: 'circuit', id: hitCircuit.id });
+      circuitDraggingRef.current = {
+        id: hitCircuit.id,
+        offset: { x: hitCircuit.x - worldPos.x, y: hitCircuit.y - worldPos.y },
+      };
       return;
     }
 
@@ -1379,6 +1476,16 @@ export function CanvasView({
       if (box) {
         setPistonTarget(world, box, worldPos.x + piston.offset - box.x);
         onWorldMutated();
+      }
+      return;
+    }
+
+    const circuitDrag = circuitDraggingRef.current;
+    if (circuitDrag) {
+      const circuit = worldRef.current.circuits.find((c) => c.id === circuitDrag.id);
+      if (circuit) {
+        circuit.x = worldPos.x + circuitDrag.offset.x;
+        circuit.y = worldPos.y + circuitDrag.offset.y;
       }
       return;
     }
@@ -1535,6 +1642,7 @@ export function CanvasView({
       const { type, end, startWorld } = jointDraggingRef.current;
       jointDraggingRef.current = null;
       if (type === 'slider') addSlider(end, startWorld, worldPos);
+      else if (type === 'coil' || type === 'bar') addConductor(type, end, startWorld, worldPos);
       else addGear(end.id, hitTestBody(worldPos.x, worldPos.y));
     }
 
@@ -1573,6 +1681,7 @@ export function CanvasView({
       gasBoxDrawingRef.current = null;
     }
     pistonDraggingRef.current = null;
+    circuitDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
       const { start } = wallDrawingRef.current;

@@ -25,6 +25,9 @@ export type ToolType =
   | 'charge-fixed-negative'
   | 'electric-field'
   | 'magnetic-field'
+  | 'coil'
+  | 'bar'
+  | 'circuit'
   | 'gas-box'
   | 'delete';
 
@@ -133,6 +136,22 @@ const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
         label: '磁場',
         hint: '上へドラッグで手前向き ⊙、下へドラッグで奥向き ⊗ の一様な磁場 B を設定。クリックだけで解除',
       },
+    ],
+  },
+  {
+    title: '回路',
+    tools: [
+      {
+        id: 'coil',
+        label: 'コイル',
+        hint: '物体から動く向きへドラッグしてコイルを巻き、回路につなぐ。回路図の上で放すと、その回路に直列につながる',
+      },
+      {
+        id: 'bar',
+        label: '導体棒',
+        hint: '物体から動く向きへドラッグして導体棒を付け、回路につなぐ。回路図の上で放すと、その回路に直列につながる',
+      },
+      { id: 'circuit', label: '回路', hint: 'クリックで抵抗・コイル・コンデンサー・電源の回路を配置' },
     ],
   },
 ];

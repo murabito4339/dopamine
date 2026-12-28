@@ -7,8 +7,8 @@
 
 物を置いて動かし、運動方程式と保存量を同時に見られる、教育用の 2 次元の物理サンドボックス。
 
-- **扱う**: 質点と剛体の力学、一様な電磁場とクーロン力の中の荷電粒子、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）。
-- **扱わない**: 電磁場そのものの時間変化（電磁波・電磁誘導）、手書きの曲線。
+- **扱う**: 質点と剛体の力学、一様な電磁場とクーロン力の中の荷電粒子、1 つの輪の回路と磁場の中を動く導線（電磁誘導）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）。
+- **扱わない**: 電磁場そのものの時間変化（電磁波）、枝分かれのある回路、手書きの曲線。
 - **動く場所**: GitHub Pages。サーバーを持たず、すべてブラウザの中で完結する。
 - **技術**: TypeScript（`strict`）、React、Vite、Tailwind CSS v4、Canvas 2D、KaTeX。
 
@@ -48,6 +48,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `collision.ts`, `polylineCollision.ts` | 質点・剛体どうしの衝突、剛体と壁・曲線の接触 |
 | `breakage.ts` | 接続にかかる力の記録と破断 |
 | `gas.ts`, `gasMonitor.ts` | 気体の箱と、その統計 |
+| `circuits.ts`, `circuitMonitor.ts` | 回路の電流と動く導線、計器の読みの記録 |
 | `links.ts`, `rigidBodyUtils.ts`, `curveUtils.ts` | 接続点、剛体の形と慣性モーメント、曲線の点 |
 | `equations.ts` | 運動方程式の LaTeX |
 | `totals.ts`, `probe.ts`, `recorder.ts` | 保存量の合計、原因ごとの力積と仕事の計測、記録 |
@@ -60,13 +61,13 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | ファイル | 役割 |
 |---|---|
 | `renderer/drawWorld.ts` | 図の全体 |
-| `renderer/sketch.ts`, `mechanisms.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、力の矢印、座標の変換 |
+| `renderer/sketch.ts`, `mechanisms.ts`, `circuits.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、回路図と導線、力の矢印、座標の変換 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
 | `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
 | `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
-| `components/Inspector.tsx`, `GasBoxEditor.tsx` | 「設定」 |
+| `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitChart.tsx` | 「設定」 |
 | `components/ui.tsx`, `axis.ts` | 設定パネルの部品、グラフの目盛り |
 
 ## 4. 要素を足す場所
@@ -75,6 +76,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 |---|---|
 | 新しい力 | `forces/` の合う分野に `ForceLaw` を 1 つ書き、その分野の一覧に加える。力・位置エネルギー・数式の項・日本語の名前（`label`）を同じ場所で決める。`solver.ts` や `equations.ts` に個別の処理を書かない |
 | 速度に垂直で仕事をしない力 | 磁場やコリオリ力のように、`addGyration` で加える。普通の力として足すと、エネルギーがずれる |
+| 物体の速度とまとめて解く力 | `ForceLaw` に `isCoupled` を付ける。ほかの力を合計した後に大きさを決めてから加える（回路の電流が受ける力） |
 | 位置の拘束 | `constraints.ts` に $C(q)$ とその勾配として加える |
 | 速度・回転の拘束 | `joints.ts` の `JointSolver` に加え、まとめて反復して解く |
 | 壊れる接続 | `Breakable` を継承し、`breakage.ts` で力を記録する。1 フレームに壊すのは、最も無理のかかった 1 本だけ |
@@ -110,6 +112,14 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 - 箱の壁では、越えた分だけ内側へ折り返す。壁の位置で止めると、重力があるときに気体が冷えていく。
 - 乱数は `Math.random` を使わず、箱の `randomState` から作る。最初に戻したとき、同じ動きになるようにするため。
 - 粒子が多いので、名前・軌跡・運動方程式を 1 個ずつ出さない。
+
+### 回路
+
+- 回路は 1 つの輪で、$L\dot I = E - RI - Q/C - \sum B\ell v$ に従う。`Conductor.angle` は、正の電流が受ける力の向き。
+- 電流と速度を**まとめて解く**（`solveCurrents`）。順番に解くと、抵抗が小さいときに発散する。
+- 床や紐に支えられた導線では、直前のサブステップの支えの分を見込む。見込まないと、止まっている棒に電流が流れ続ける。
+- 熱と電気量は、衝突まで済んだ**サブステップの終わりの速さ**で決める（`finish`）。途中の速さで決めると、エネルギーの収支がずれていく。コイルのある回路の電流だけは、実際に動いた距離に合わせるため、衝突の前に進める（`advance`）。
+- 滑車で重さをはかるときは、`Pulley.radius` を付ける。点の滑車は紐が斜めに引くので、つり合いが数 % ずれる。
 
 ### 計測
 

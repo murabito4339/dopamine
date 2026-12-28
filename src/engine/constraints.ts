@@ -1,6 +1,6 @@
 import { refreshAnchor, type Anchor, type EntityIndex } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
-import type { Breakable, RigidBody, Slider, WorldState } from './types';
+import type { Breakable, RigidBody, Slider, Vec2, WorldState } from './types';
 
 /**
  * 接続点どうしの位置拘束 C(q) = 0（または C(q) <= 0）。
@@ -116,6 +116,70 @@ function lineOvershoot(slider: Slider, side: 1 | -1): PointConstraint['evaluate'
   };
 }
 
+/** 輪に掛けた紐。長さと、輪から A・B へ向かう紐の向き */
+export interface PulleyPath {
+  length: number;
+  /** 紐が輪から離れる点（輪に触れていなければ、紐の途中の点） */
+  touchA: Vec2;
+  touchB: Vec2;
+  /** touchA から touchB まで輪に沿う角度 (rad)。負なら反時計回り */
+  wrap: number;
+}
+
+/** 半径 radius の輪に掛けた紐の通り道。端が輪の中にあるときは null */
+export function pulleyPath(a: Vec2, b: Vec2, p: Vec2, radius: number): PulleyPath | null {
+  const ax = a.x - p.x;
+  const ay = a.y - p.y;
+  const bx = b.x - p.x;
+  const by = b.y - p.y;
+  const distA = Math.hypot(ax, ay);
+  const distB = Math.hypot(bx, by);
+  if (distA <= radius || distB <= radius) return null;
+  // 紐は、A と B のある側と反対の側を回る。side = 1 なら A から B へ時計回り
+  const side = ax * by - ay * bx >= 0 ? 1 : -1;
+  const angleA = Math.atan2(ay, ax) - side * Math.acos(radius / distA);
+  const angleB = Math.atan2(by, bx) + side * Math.acos(radius / distB);
+  const turn = 2 * Math.PI;
+  const wrap = (((side * (angleA - angleB)) % turn) + turn) % turn;
+  // 巻き付く角度が負になる（1 周近くに見える）のは、紐が輪に触れずにまっすぐ張るとき
+  if (wrap > 1.5 * Math.PI) {
+    const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return { length: Math.hypot(b.x - a.x, b.y - a.y), touchA: middle, touchB: middle, wrap: 0 };
+  }
+  const at = (angle: number) => ({
+    x: p.x + radius * Math.cos(angle),
+    y: p.y + radius * Math.sin(angle),
+  });
+  return {
+    length:
+      Math.sqrt(distA * distA - radius * radius) +
+      Math.sqrt(distB * distB - radius * radius) +
+      radius * wrap,
+    touchA: at(angleA),
+    touchB: at(angleB),
+    wrap: side * wrap,
+  };
+}
+
+/** 輪に掛けた紐の長さ - L（接続点は A, B, P の順） */
+function wheelLengthMinus(length: number, radius: number): PointConstraint['evaluate'] {
+  return ([a, b, p], grad) => {
+    const path = pulleyPath(a, b, p, radius);
+    if (!path) return NaN;
+    const { touchA, touchB } = path;
+    const lenA = Math.hypot(a.x - touchA.x, a.y - touchA.y);
+    const lenB = Math.hypot(b.x - touchB.x, b.y - touchB.y);
+    if (lenA < 1e-9 || lenB < 1e-9) return NaN;
+    grad[0] = (a.x - touchA.x) / lenA;
+    grad[1] = (a.y - touchA.y) / lenA;
+    grad[2] = (b.x - touchB.x) / lenB;
+    grad[3] = (b.y - touchB.y) / lenB;
+    grad[4] = -(grad[0] + grad[2]);
+    grad[5] = -(grad[1] + grad[3]);
+    return path.length - length;
+  };
+}
+
 /** |PA| + |PB| - L（接続点は A, B, P の順） */
 function pulleyLengthMinus(length: number): PointConstraint['evaluate'] {
   return ([a, b, p], grad) => {
@@ -158,7 +222,10 @@ export function buildPointConstraints(
     const b = entities.anchor(pl.bId, pl.bLocal);
     const p = entities.anchor(pl.pulleyId, pl.pulleyLocal);
     if (a && b && p) {
-      out.push(createConstraint([a, b, p], true, pulleyLengthMinus(pl.length), 'link'));
+      const evaluate = pl.radius
+        ? wheelLengthMinus(pl.length, pl.radius)
+        : pulleyLengthMinus(pl.length);
+      out.push(createConstraint([a, b, p], true, evaluate, 'link'));
     }
   }
 

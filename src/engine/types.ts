@@ -107,6 +107,8 @@ export interface Pulley extends LinkEnds {
   /** 滑車軸が剛体に付いている場合のローカル座標 */
   pulleyLocal?: Vec2;
   length: number;
+  /** 輪の半径 (m)。省略時は 0 で、紐は軸の一点を通る */
+  radius?: number;
 }
 
 export interface TorsionSpring {
@@ -247,6 +249,52 @@ export interface GasBox {
   randomState: number;
 }
 
+/** 導線の形。coil: 放射状の磁場の中のコイル、bar: 力の向きに垂直な導体棒 */
+export type ConductorShape =
+  | { kind: 'coil'; turns: number; radius: number }
+  | { kind: 'bar'; length: number };
+
+/** 磁場の中を動く導線。動くと起電力が生じ、電流が流れると力を受ける */
+export interface Conductor {
+  targetId: string;
+  /** 剛体に付くときの取り付け点。省略時は質点 */
+  targetLocal?: Vec2;
+  /** 正の電流が流れたときに力を受ける向き (rad) */
+  angle: number;
+  shape: ConductorShape;
+  /** 導線のある所の磁場 (T)。導体棒で省略すると、全体にかかる一様な磁場 */
+  field?: number;
+  /** 直前のサブステップで、拘束と接触が変えた速さ（計算が自動で更新する） */
+  reaction?: number;
+}
+
+/** 電源。position は、導線の位置のずれ z を打ち消す向きに 最大電圧 × sin(kz) をかける */
+export type CircuitSource =
+  | { kind: 'none' }
+  | { kind: 'dc'; voltage: number }
+  | { kind: 'ac'; amplitude: number; frequency: number }
+  | { kind: 'position'; maxVoltage: number; k: number; origin: number };
+
+/** 抵抗・コイル・コンデンサー・電源と、動く導線を直列につないだ 1 つの輪 */
+export interface Circuit {
+  id: string;
+  /** 回路図の中心 */
+  x: number;
+  y: number;
+  conductors: Conductor[];
+  /** 抵抗 (Ω) と自己インダクタンス (H)。インダクタンスは 0 なら無視する */
+  resistance: number;
+  inductance: number;
+  /** 電気容量 (F)。省略時はコンデンサーなし */
+  capacitance?: number;
+  source: CircuitSource;
+  /** スイッチが閉じているか */
+  closed: boolean;
+  /** 電流 (A) と、コンデンサーの電気量 (C)（計算が自動で更新する） */
+  current: number;
+  charge: number;
+}
+
 /** 運動方程式を立てる座標系: 慣性系・回転系・並進加速系 */
 export type FrameKind = 'inertial' | 'rotating' | 'accelerating';
 
@@ -305,5 +353,6 @@ export interface WorldState {
   walls: WallLine[];
   curves: WallCurve[];
   gasBoxes: GasBox[];
+  circuits: Circuit[];
   settings: WorldSettings;
 }

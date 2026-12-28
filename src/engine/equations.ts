@@ -1,4 +1,5 @@
 import { hasBreakableLinks } from './breakage';
+import { conductorCoupling } from './circuits';
 import { getParticlePhysicalRadius } from './collision';
 import {
   anchorSubscript,
@@ -14,11 +15,12 @@ import { areDiscsTouching } from './joints';
 import { EntityIndex, type Anchor } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
 import { measureTotals } from './totals';
-import type { Particle, Vec2, WallCurve, WorldState } from './types';
+import { INKS } from './palette';
+import type { Circuit, Particle, Vec2, WallCurve, WorldState } from './types';
 
 export interface EquationEntry {
   id: string;
-  kind: 'particle' | 'body';
+  kind: 'particle' | 'body' | 'circuit';
   label: string;
   color: string;
   latex: string;
@@ -124,6 +126,33 @@ function describeConstraints(ctx: ForceContext, target: ForceTarget, terms: Equa
       pushLeverTorque(terms, end, tension);
     }
   }
+}
+
+/** 回路の式 L dI/dt = E − RI − Q/C − Bℓv。L が 0 なら左辺を RI にする */
+function describeCircuit(world: WorldState, entities: EntityIndex, c: Circuit, sub: string): string {
+  if (!c.closed) return `I_{${sub}} = 0`;
+  const terms: string[] = [];
+  if (c.source.kind === 'dc') terms.push(formatNum(c.source.voltage));
+  if (c.source.kind === 'ac') {
+    const { amplitude, frequency } = c.source;
+    terms.push(`${formatNum(amplitude)}\\sin(2\\pi \\cdot ${formatNum(frequency)}\\,t)`);
+  }
+  if (c.source.kind === 'position') {
+    terms.push(`-${formatNum(c.source.maxVoltage)}\\sin(${formatNum(c.source.k)}\\,z)`);
+  }
+  for (const wire of c.conductors) {
+    const anchor = entities.anchor(wire.targetId, wire.targetLocal);
+    if (!anchor) continue;
+    const coupling = conductorCoupling(world, wire);
+    terms.push(
+      `${coupling > 0 ? '-' : ''}${formatNum(Math.abs(coupling))}\\,\\hat{\\mathbf{e}} \\cdot \\mathbf{v}_{${anchorSubscript(anchor)}}`
+    );
+  }
+  if (c.capacitance) terms.push(`-\\frac{Q_{${sub}}}{${formatNum(c.capacitance)}}`);
+  const drop = `${formatNum(c.resistance)}I_{${sub}}`;
+  if (c.inductance <= 0) return `${drop} = ${joinTerms(terms).replace('\\mathbf{0}', '0')}`;
+  if (c.resistance > 0) terms.push(`-${drop}`);
+  return `${formatNum(c.inductance)}\\dot{I}_{${sub}} = ${joinTerms(terms).replace('\\mathbf{0}', '0')}`;
 }
 
 function joinTerms(terms: string[]): string {
@@ -255,6 +284,15 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     };
   });
 
+  // 5. 回路の方程式
+  const circuitEqs: EquationEntry[] = world.circuits.map((c, i) => ({
+    id: c.id,
+    kind: 'circuit',
+    label: `回路 ${i + 1}`,
+    color: INKS.charcoal,
+    latex: describeCircuit(world, ctx.entities, c, `${i + 1}`),
+  }));
+
   return {
     kineticEnergy: totals.kinetic,
     rotationalEnergy: totals.rotational,
@@ -262,6 +300,6 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     elasticEnergy: totals.elastic,
     totalEnergy: totals.energy,
     hasNonConservativeForces,
-    equations: [...particleEqs, ...bodyEqs],
+    equations: [...particleEqs, ...bodyEqs, ...circuitEqs],
   };
 }

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import katex from 'katex';
-import type { WorldAnalysis } from '../engine/equations';
+import type { EquationEntry, WorldAnalysis } from '../engine/equations';
 import { Section } from './ui';
 
 export interface EnergyPoint {
@@ -13,9 +13,9 @@ export interface EnergyPoint {
 interface MathPanelProps {
   analysis: WorldAnalysis;
   energyHistory: EnergyPoint[];
-  selectedKind: 'particle' | 'body' | null;
+  selectedKind: EquationEntry['kind'] | null;
   selectedId: string | null;
-  onSelectEntry: (kind: 'particle' | 'body', id: string) => void;
+  onSelectEntry: (kind: EquationEntry['kind'], id: string) => void;
 }
 
 const SERIES = [

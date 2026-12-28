@@ -1,7 +1,8 @@
 import { breakOverloadedLinks } from './breakage';
+import { CircuitSolver } from './circuits';
 import { getParticlePhysicalRadius, resolveAllCollisions } from './collision';
 import { buildPointConstraints, preparePointConstraint, solvePointConstraint } from './constraints';
-import { accumulateForces, ForceBuffer } from './forces';
+import { accumulateCoupledForces, accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
 import { EntityIndex } from './links';
 import { bounceInGasBox, bounceOffGasBox, gasBoxWalls, isInGasBox, movePiston } from './gas';
@@ -238,6 +239,8 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     return body?.motionType === 'dynamic' ? [{ body, restAngle }] : [];
   });
 
+  const circuits = new CircuitSolver(world, entities, invInertias, subDt);
+
   // 拘束を解く前の位置（拘束による速度変化の計算用）
   const predParticles = new Float64Array(particles.length * 2);
   const predBodies = new Float64Array(bodies.length * 3);
@@ -269,6 +272,9 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     // 2. すべての力を合計 (forces/ の FORCE_LAWS)
     const ctx = { world, entities, time: simTime };
     accumulateForces(ctx, forces);
+    // 電流は、ほかの力による速度の変化も見込んで決める (circuits.ts)
+    circuits.solveCurrents(forces, simTime);
+    accumulateCoupledForces(ctx, forces);
     probe?.beginSubstep();
     probe?.measureLaws(ctx);
 
@@ -339,6 +345,8 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       }
       probe?.captureConstraints();
     }
+
+    circuits.advance(simTime);
 
     // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
     const solidWalls =
@@ -425,6 +433,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       probe?.addBoxImpulse(box.id, impulse);
     }
     if (gasBoxes.length > 0) probe?.captureVelocityChange(GAS_WALL);
+    circuits.finish(simTime);
     probe?.endSubstep();
   }
 
@@ -432,6 +441,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   probe?.endMotion(endCtx);
   breakOverloadedLinks(world, entities, constraints, joints, dt, subDt);
   probe?.end(endCtx);
+  probe?.addCircuitWork(circuits.work);
 
   world.time += dt;
   const isRotating = settings.frame.kind === 'rotating';

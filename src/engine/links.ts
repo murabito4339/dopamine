@@ -149,6 +149,14 @@ export function removeEntity(world: WorldState, kind: EntityKind, id: string): v
     (th) => !(th.targetKind === kind && th.targetId === id)
   );
   world.sliders = world.sliders.filter((sl) => !endIs(kind, id, sl.targetId, sl.targetLocal));
+  // 導線がすべてなくなった回路も取り除く（はじめから導線のない回路は残す）
+  world.circuits = world.circuits.filter((circuit) => {
+    const count = circuit.conductors.length;
+    circuit.conductors = circuit.conductors.filter(
+      (c) => !endIs(kind, id, c.targetId, c.targetLocal)
+    );
+    return count === 0 || circuit.conductors.length > 0;
+  });
 
   if (kind === 'particle') {
     world.particles = world.particles.filter((p) => p.id !== id);

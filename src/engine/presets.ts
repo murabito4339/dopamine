@@ -176,7 +176,7 @@ export const PRESET_FIELDS: { title: string; categories: PresetCategory[] }[] = 
       '機械・からくり',
     ],
   },
-  { title: '電磁気学', categories: ['電磁気学'] },
+  { title: '電磁気学', categories: ['電磁気学', '回路'] },
   { title: '熱・統計', categories: ['気体'] },
   { title: '座標系', categories: ['座標系'] },
 ];
@@ -261,6 +261,7 @@ const emptyLinks = {
   sliders: [],
   gears: [],
   gasBoxes: [],
+  circuits: [],
   thrusters: [],
 };
 
@@ -579,6 +580,7 @@ const PRESET_STATES: Record<string, WorldState> = {
     ],
     thrusters: [],
     gasBoxes: [],
+    circuits: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 200 },
@@ -608,6 +610,7 @@ const PRESET_STATES: Record<string, WorldState> = {
     gears: [],
     thrusters: [],
     gasBoxes: [],
+    circuits: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 160 },
@@ -729,6 +732,7 @@ const PRESET_STATES: Record<string, WorldState> = {
     ],
     thrusters: [],
     gasBoxes: [],
+    circuits: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 180 },
@@ -828,6 +832,7 @@ const PRESET_STATES: Record<string, WorldState> = {
       },
     ],
     gasBoxes: [],
+    circuits: [],
     walls: [],
     curves: [],
     settings: { ...baseSettings, airDrag: 0.25, substeps: 20, maxTrailLength: 180 },

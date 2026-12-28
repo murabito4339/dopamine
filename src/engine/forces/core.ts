@@ -29,6 +29,11 @@ export interface ForceLaw {
   potential?(ctx: ForceContext): number;
   /** 常に速度と垂直で仕事をしない力か（磁場のローレンツ力など） */
   isWorkless?: boolean;
+  /**
+   * 速度と互いに影響し合うので、ほかの力を合計した後に大きさを決める力か（回路の電流が受ける力）。
+   * accumulateForces には含めず、solver が大きさを決めてから accumulateCoupledForces で加える。
+   */
+  isCoupled?: boolean;
   /** potential が弾性エネルギーかどうか */
   isElastic?: boolean;
   /** 保存力に加えて減衰などの散逸を含むか */

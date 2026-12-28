@@ -176,6 +176,8 @@ export default function App() {
       world.sliders = world.sliders.filter((sl) => sl.id !== sel.id);
     } else if (sel.kind === 'gear') {
       world.gears = world.gears.filter((g) => g.id !== sel.id);
+    } else if (sel.kind === 'circuit') {
+      world.circuits = world.circuits.filter((c) => c.id !== sel.id);
     } else if (sel.kind === 'gas-box') {
       removeGasBox(world, sel.id);
     } else if (sel.kind === 'thruster') {
@@ -228,6 +230,7 @@ export default function App() {
             thrusters: parsed.thrusters ?? [],
             walls: parsed.walls ?? [],
             gasBoxes: parsed.gasBoxes ?? [],
+            circuits: parsed.circuits ?? [],
             curves: (parsed.curves ?? []).map((c) => ({
               ...c,
               mode: c.mode ?? 'ramp',
@@ -310,7 +313,10 @@ export default function App() {
                 setSelection(sel);
                 // 置いた直後に、範囲や種類を決められるようにする
                 const wasJustMade =
-                  sel?.kind === 'slider' || sel?.kind === 'gear' || sel?.kind === 'gas-box';
+                  sel?.kind === 'slider' ||
+                  sel?.kind === 'gear' ||
+                  sel?.kind === 'gas-box' ||
+                  sel?.kind === 'circuit';
                 // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
                 const staysInAnalysis =
                   rightTab === 'analysis' &&
@@ -390,14 +396,15 @@ export default function App() {
               <MathPanel
                 analysis={analysis}
                 energyHistory={energyHistory}
-                selectedKind={selectedEntryKind}
-                selectedId={selectedEntryId}
+                selectedKind={selection?.kind === 'circuit' ? 'circuit' : selectedEntryKind}
+                selectedId={selection?.kind === 'circuit' ? selection.id : selectedEntryId}
                 onSelectEntry={(kind, id) => setSelection({ kind, id })}
               />
             ) : (
               <Inspector
                 worldRef={worldRef}
                 selection={selection}
+                circuitMonitor={recorder.circuits}
                 onMutateWorld={handleWorldMutated}
                 onDeleteSelection={handleDeleteSelection}
               />

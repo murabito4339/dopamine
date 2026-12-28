@@ -18,11 +18,18 @@ export const FORCE_LAWS: readonly ForceLaw[] = [
 export * from './core';
 export { getEffectiveThrusterForce } from './mechanics';
 
-/** すべての力を合計する。out は呼び出し前の値を捨てて上書きされる */
+/** isCoupled 以外の力を合計する。out は呼び出し前の値を捨てて上書きされる */
 export function accumulateForces(ctx: ForceContext, out: ForceBuffer): void {
   out.clear();
   for (const law of FORCE_LAWS) {
-    if (law.isActive(ctx)) law.apply(ctx, out);
+    if (!law.isCoupled && law.isActive(ctx)) law.apply(ctx, out);
+  }
+}
+
+/** ほかの力の合計から大きさを決めた力を、out に足し込む */
+export function accumulateCoupledForces(ctx: ForceContext, out: ForceBuffer): void {
+  for (const law of FORCE_LAWS) {
+    if (law.isCoupled && law.isActive(ctx)) law.apply(ctx, out);
   }
 }
 

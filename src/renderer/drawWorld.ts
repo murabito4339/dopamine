@@ -1,5 +1,6 @@
 import { loadRatio } from '../engine/breakage';
 import { getParticlePhysicalRadius } from '../engine/collision';
+import { pulleyPath } from '../engine/constraints';
 import { getEffectiveThrusterForce } from '../engine/forces';
 import { EntityIndex } from '../engine/links';
 import { INKS } from '../engine/palette';
@@ -17,6 +18,7 @@ import type {
 import type { ForceReading } from '../engine/probe';
 import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
+import { drawCircuits } from './circuits';
 import {
   getGearOutline,
   getGearShape,
@@ -38,6 +40,7 @@ import {
 } from './sketch';
 
 export { getViewRotation, screenToWorld, worldToScreen, type Camera } from './camera';
+export { getCircuitFrame } from './circuits';
 export { getGearShape, getSliderRail } from './mechanisms';
 
 export interface RenderOptions {
@@ -60,6 +63,7 @@ export interface RenderOptions {
   selectedGearId?: string | null;
   selectedThrusterId?: string | null;
   selectedGasBoxId?: string | null;
+  selectedCircuitId?: string | null;
   hoveredParticleId: string | null;
   hoveredBodyId: string | null;
   connectStartId: string | null;
@@ -808,21 +812,42 @@ export function drawWorld(
 
     const dA = Math.hypot(a.x - p.x, a.y - p.y);
     const dB = Math.hypot(b.x - p.x, b.y - p.y);
-    const isTaut = dA + dB >= pl.length - 0.015;
+    const path = pl.radius ? pulleyPath(a, b, p, pl.radius) : null;
+    const isTaut = (path?.length ?? dA + dB) >= pl.length - 0.015;
+    const wheelRadius = pl.radius ? pl.radius * cam.pixelsPerMeter : 13;
 
     ctx.save();
     // たるんでいるときは破線
     if (!isTaut) ctx.setLineDash([5, 4]);
-    strokePath(ctx, [sa, sp, sb], selected ? INK : INKS.brown, selected ? 3 : 1.8);
+    if (!path) strokePath(ctx, [sa, sp, sb], selected ? INK : INKS.brown, selected ? 3 : 1.8);
     ctx.setLineDash([]);
 
     ctx.strokeStyle = INK;
     ctx.fillStyle = PAPER;
     ctx.lineWidth = selected ? 3 : 1.6;
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, 13, 0, Math.PI * 2);
+    ctx.arc(sp.x, sp.y, wheelRadius, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    if (path) {
+      // 輪に掛かった部分は、弧に沿って描く
+      const start = Math.atan2(path.touchA.y - p.y, path.touchA.x - p.x);
+      const steps = Math.max(1, Math.ceil(Math.abs(path.wrap) * 12));
+      const isTouching = path.wrap !== 0 && pl.radius;
+      const arc = Array.from({ length: isTouching ? steps + 1 : 0 }, (_, i) => {
+        const angle = start - (path.wrap * i) / steps;
+        return worldToScreen(
+          p.x + pl.radius! * Math.cos(angle),
+          p.y + pl.radius! * Math.sin(angle),
+          cam,
+          width,
+          height
+        );
+      });
+      if (!isTaut) ctx.setLineDash([5, 4]);
+      strokePath(ctx, [sa, ...arc, sb], selected ? INK : INKS.brown, selected ? 3 : 1.8);
+      ctx.setLineDash([]);
+    }
     ctx.restore();
   }
 
@@ -846,6 +871,8 @@ export function drawWorld(
       ctx.restore();
     }
   }
+
+  drawCircuits(ctx, world, entities, options.selectedCircuitId, cam, width, height);
 
   // 9. ねじりばね（3質点）
   for (const ts of world.torsionSprings) {

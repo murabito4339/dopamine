@@ -1,3 +1,5 @@
+import { CircuitMonitor } from './circuitMonitor';
+import type { CircuitWork } from './circuits';
 import type { ForceContext } from './forces';
 import { GasMonitor } from './gasMonitor';
 import { EntityIndex } from './links';
@@ -42,6 +44,7 @@ const noChanges = (): Changes => ({ energy: 0, momentumX: 0, momentumY: 0, angul
 export class RunRecorder {
   readonly history = new StateHistory(HISTORY_FRAMES);
   readonly gas = new GasMonitor();
+  readonly circuits = new CircuitMonitor();
   private readonly probe = new ForceProbe();
   private start: WorldTotals;
   private latest: WorldTotals;
@@ -49,6 +52,7 @@ export class RunRecorder {
   /** 各原因が、基準の時刻からいままでに変えた量 */
   private byCause: Changes[] = [];
   private byBreakage = 0;
+  private byCircuit: CircuitWork = { heat: 0, source: 0, driven: 0 };
   private byHand = noChanges();
   /** 変化の大きさを測る物差し（記録した中での最大値） */
   private scale = noChanges();
@@ -63,6 +67,7 @@ export class RunRecorder {
   reset(world: WorldState): void {
     this.history.clear();
     this.gas.reset();
+    this.circuits.reset();
     this.rebase(world);
   }
 
@@ -72,6 +77,7 @@ export class RunRecorder {
     this.startTime = world.time;
     this.byCause = FORCE_CAUSES.map(noChanges);
     this.byBreakage = 0;
+    this.byCircuit = { heat: 0, source: 0, driven: 0 };
     this.byHand = noChanges();
     this.scale = noChanges();
     this.updateScale();
@@ -112,6 +118,7 @@ export class RunRecorder {
     this.forces = probe.readForces();
     this.history.record(world);
     this.gas.record(world, probe, Math.min(dt, MAX_FRAME_SECONDS));
+    this.circuits.record(world);
 
     const ctx = contextOf(world);
     for (const key of QUANTITY_KEYS) {
@@ -126,6 +133,9 @@ export class RunRecorder {
       total.angularMomentum += change.angularMomentum;
     });
     this.byBreakage += probe.breakageEnergy;
+    this.byCircuit.heat += probe.circuitWork.heat;
+    this.byCircuit.source += probe.circuitWork.source;
+    this.byCircuit.driven += probe.circuitWork.driven;
     this.latest = probe.after;
     this.updateScale();
   }
@@ -146,7 +156,14 @@ export class RunRecorder {
       const limit = Math.max(this.scale[key] * CONSERVED_TOLERANCE, 1e-6);
 
       const causes = this.byCause.map((c, i) => ({ label: FORCE_CAUSES[i].label, amount: c[key] }));
-      if (key === 'energy') causes.push({ label: '破断', amount: this.byBreakage });
+      if (key === 'energy') {
+        causes.push(
+          { label: '破断', amount: this.byBreakage },
+          { label: 'ジュール熱', amount: -this.byCircuit.heat },
+          { label: '電源の仕事', amount: this.byCircuit.source },
+          { label: '導線を動かす仕事', amount: this.byCircuit.driven }
+        );
+      }
       causes.push({ label: '手で動かした・設定を変えた', amount: this.byHand[key] });
       const explained = causes.reduce((sum, c) => sum + c.amount, 0);
       causes.push({ label: '計算の誤差', amount: now - start - explained });

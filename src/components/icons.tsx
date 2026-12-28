@@ -102,6 +102,18 @@ const TOOL_ICONS: Record<ToolType, ReactNode> = {
       {dot(12, 12, 2.2)}
     </>
   ),
+  coil: (
+    <path d="M2 7h3.5M18.5 17H22M5.5 7c0-3 3.5-3 3.5 0v10c0 3 3.2 3 3.2 0V7c0-3 3.2-3 3.2 0v10c0 3 3.1 3 3.1 0" />
+  ),
+  bar: (
+    <>
+      <path d="M2 5.5h13M2 18.5h13M17 12h5m-2.3-2.3L22 12l-2.3 2.3" />
+      <path d="M12 3.5v17" strokeWidth="3" />
+    </>
+  ),
+  circuit: (
+    <path d="M9 5.5H3.5v5M3.5 13.5v5h17v-13H15M9 2.5h6v6H9zM1 10.5h5M2.2 13.5h2.6" />
+  ),
   'gas-box': (
     <>
       <path d="M17 5H3v14h14M17 4v16M17 12h4.5" />

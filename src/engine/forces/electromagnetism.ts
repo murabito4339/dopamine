@@ -1,8 +1,9 @@
+import { circuitEnergy, conductorCoupling } from '../circuits';
 import type { WorldState } from '../types';
-import { formatNum, targetSubscript, type ForceLaw } from './core';
+import { formatNum, pushLeverTorque, targetSubscript, type ForceLaw } from './core';
 
 /**
- * 電磁気学: 一様な電場・磁場と、電荷どうしのクーロン力。
+ * 電磁気学: 一様な電場・磁場と、電荷どうしのクーロン力、磁場の中の電流が受ける力。
  * 剛体の電荷は重心に集まっているものとして扱う（一様に帯電していれば、一様な場からの
  * トルクは 0 になるので、電場・磁場についてはこの扱いで厳密）。
  */
@@ -146,4 +147,44 @@ const coulomb: ForceLaw = {
   },
 };
 
-export const ELECTROMAGNETIC_LAWS: readonly ForceLaw[] = [electricField, magneticField, coulomb];
+// --- 磁場の中の電流が受ける力 F = BℓI（電流は circuits.ts が決める） ---
+
+const currentForce: ForceLaw = {
+  id: 'current-force',
+  label: '電流が受ける力',
+  isCoupled: true,
+  isActive: ({ world }) => world.circuits.length > 0,
+  apply({ world, entities }, out) {
+    for (const circuit of world.circuits) {
+      if (!circuit.closed) continue;
+      for (const c of circuit.conductors) {
+        const anchor = entities.anchor(c.targetId, c.targetLocal);
+        if (!anchor) continue;
+        const force = conductorCoupling(world, c) * circuit.current;
+        out.addAt(anchor, force * Math.cos(c.angle), force * Math.sin(c.angle));
+      }
+    }
+  },
+  /** コイルとコンデンサーにたまったエネルギー */
+  potential: ({ world }) => world.circuits.reduce((sum, c) => sum + circuitEnergy(c), 0),
+  isDissipative: ({ world }) => world.circuits.some((c) => c.closed),
+  describe({ world, entities }, target, terms) {
+    world.circuits.forEach((circuit, i) => {
+      if (!circuit.closed) return;
+      for (const c of circuit.conductors) {
+        const anchor = entities.anchor(c.targetId, c.targetLocal);
+        if (anchor?.target !== target.item) continue;
+        const force = `${formatNum(conductorCoupling(world, c))}I_{${i + 1}}\\hat{\\mathbf{e}}`;
+        terms.force.push(force);
+        pushLeverTorque(terms, anchor, force);
+      }
+    });
+  },
+};
+
+export const ELECTROMAGNETIC_LAWS: readonly ForceLaw[] = [
+  electricField,
+  magneticField,
+  coulomb,
+  currentForce,
+];

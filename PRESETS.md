@@ -42,7 +42,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | `id` | 英小文字とハイフン。ほかと重ならないこと |
 | `name` | 20 字くらいまで。補足は半角の `( )` に入れる |
-| `category` | `PresetCategory` にあるもの: `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `電磁気学` / `気体` / `座標系` |
+| `category` | `PresetCategory` にあるもの: `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `電磁気学` / `回路` / `気体` / `座標系` |
 | `description` | 1〜3 文。**何が起きるか**と**なぜか**を、見て確かめられる言葉で書く。「美しい」などの感想は書かない |
 | `camera` | 省略可。`{ x, y, pixelsPerMeter }`。省略すると `{ x: 0, y: 0.25, pixelsPerMeter: 130 }` |
 | `build` | 組み立てる関数 |
@@ -79,6 +79,8 @@ function pendulumLengths(): WorldState {
 | `hinge(id, 剛体の id, 剛体側の点, 相手側の点, { … })` | 回転軸 |
 | `localToWorld(body, { x, y })` | 剛体上の点が、ワールドのどこにあるか |
 | `circleIntersection(a, ra, b, rb, side)` | 2 円の交点。リンク機構の関節の位置を求めるのに使う |
+| `barOn(id, 長さ, 力の向き)` | 質点に付けた導体棒。全体の一様な磁場を使う |
+| `circuit(id, x, y, 導線の配列, { … })` | 回路。標準は 1 Ω・電源なし・スイッチは閉じている |
 | `rotatingFrame(omega, 慣性系から見るか = false)` | 回転系の設定 |
 | `distance(a, b)` | 2 点の距離 |
 | `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
@@ -174,6 +176,8 @@ world({
   });
 })()
 ```
+
+滑車に `radius`（輪の半径 m）を付けると、紐は輪に接して垂れる。輪の左右の端の真下に物を置けば、紐は真下へ引く。このときの `length` は、2 点の距離の和ではなく `pulleyPath(a, b, 軸, 半径)!.length` で求める。
 
 棒は `rods: [{ id, aId, bId, length }]`。質点どうしなら `rodBetween(a, b)`。
 棒の `length` は、最初の 2 点の距離と必ず一致させる。ずれていると、始めの一瞬で引き戻されて跳ねる。
@@ -284,6 +288,47 @@ world({
   },
 })
 ```
+
+### 回路と動く導線
+
+磁場の中で動く導体棒やコイルを、回路につなぐ。回路は枝分かれのない 1 つの輪で、導線を 2 本以上書くと直列になる。
+
+```ts example
+world({
+  particles: [pt('bar', -1, 1.5, { mass: 0.1 }), pt('coil', 1, 0.5, { color: AMBER })],
+  walls: [wall('stop', -1.4, -0.6, -0.6, -0.6, 0)],
+  circuits: [
+    // (x, y) は回路図の中心。導線の真下に、1 m ほど離して置くと見やすい
+    circuit('left', -1, -1.25, [barOn('bar', 0.8, 90 * DEG)], { resistance: 2 }),
+    circuit(
+      'right',
+      1,
+      -1.25,
+      [
+        {
+          targetId: 'coil', // 剛体に付けるときは targetLocal（重心から見た点）も書く
+          angle: 90 * DEG,
+          shape: { kind: 'coil', turns: 10, radius: 0.1 },
+          field: 1, // この導線だけにかかる磁場 (T)。導体棒で省くと settings.magneticField
+        },
+      ],
+      { resistance: 0.5, source: { kind: 'dc', voltage: 1 } }
+    ),
+  ],
+  settings: { magneticField: 2.5, maxTrailLength: 0 },
+})
+```
+
+| 設定 | 意味 |
+|---|---|
+| 導線の `angle` | **正の電流が受ける力の向き** (rad)。導体棒はこれと垂直に描かれる。起電力 −Bℓv は、この向きの速さ v で決まる |
+| 導線の `shape` | `{ kind: 'bar', length }` か `{ kind: 'coil', turns, radius }`。コイルの Bℓ は 2πNrB |
+| `resistance`, `inductance`, `capacitance` | R (Ω)、L (H)、C (F)。`capacitance` を書かなければコンデンサーなし。始めの電気量は `charge` |
+| `source` | `{ kind: 'none' }`、`{ kind: 'dc', voltage }`、`{ kind: 'ac', amplitude, frequency }`、`{ kind: 'position', maxVoltage, k, origin }`（1 本目の導線が `origin` からずれた分を、戻す向きの電圧） |
+| `closed` | `false` でスイッチを開く。電流は流れず、起電力だけが読める |
+
+- 同じレールに乗る 2 本の棒は、2 本目の `angle` を 180° 逆にする（輪を一周すると、電流の向きが逆になるため）。
+- 落ちる棒の終端速度は mgR/(Bℓ)²。画面の中で動きが見えるように、R と Bℓ を選ぶ。
 
 ### 万有引力
 
