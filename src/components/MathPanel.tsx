@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import katex from 'katex';
 import type { WorldAnalysis } from '../engine/equations';
+import { Section } from './ui';
 
 export interface EnergyPoint {
   t: number;
@@ -11,12 +12,17 @@ export interface EnergyPoint {
 
 interface MathPanelProps {
   analysis: WorldAnalysis;
-  time: number;
   energyHistory: EnergyPoint[];
   selectedKind: 'particle' | 'body' | null;
   selectedId: string | null;
   onSelectEntry: (kind: 'particle' | 'body', id: string) => void;
 }
+
+const SERIES = [
+  { key: 'T', symbol: 'T', label: '運動', color: '#1273b5', width: 1.5 },
+  { key: 'V', symbol: 'V', label: '位置・弾性', color: '#a56c00', width: 1.5 },
+  { key: 'E', symbol: 'E', label: '合計', color: '#14181b', width: 2 },
+] as const;
 
 function KatexFormula({ latex }: { latex: string }) {
   const html = useMemo(() => {
@@ -28,7 +34,7 @@ function KatexFormula({ latex }: { latex: string }) {
 
   return (
     <div
-      className="overflow-x-auto py-0.5 text-xs text-slate-100"
+      className="overflow-x-auto overflow-y-hidden py-1 text-[13px]"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
@@ -36,136 +42,153 @@ function KatexFormula({ latex }: { latex: string }) {
 
 export function MathPanel({
   analysis,
-  time,
   energyHistory,
   selectedKind,
   selectedId,
   onSelectEntry,
 }: MathPanelProps) {
+  const values = {
+    T: analysis.kineticEnergy,
+    V: analysis.potentialEnergy,
+    E: analysis.totalEnergy,
+  };
+  const details = [
+    { label: 'うち回転', value: analysis.rotationalEnergy },
+    { label: 'うち弾性', value: analysis.elasticEnergy },
+  ].filter((d) => d.value > 1e-4);
+
   return (
-    <div className="space-y-4 text-xs text-slate-300">
-      {/* エネルギー数値 & グラフ */}
-      <section className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="font-semibold text-slate-100">エネルギー保存モニター</h2>
-            <span
-              className={`rounded px-1.5 py-0.5 text-[10px] ${
-                analysis.hasNonConservativeForces
-                  ? 'bg-amber-500/15 text-amber-300'
-                  : 'bg-emerald-500/15 text-emerald-300'
-              }`}
-            >
-              {analysis.hasNonConservativeForces ? '非保存力あり' : '保存系'}
-            </span>
-          </div>
-          <span className="font-mono text-[11px] text-slate-400">t = {time.toFixed(2)} s</span>
-        </div>
-
-        <div className="mb-2 grid grid-cols-3 gap-1.5 font-mono text-[11px]">
-          <div className="rounded bg-black/40 p-1.5">
-            <div className="text-sky-400">運動 T</div>
-            <div className="text-slate-100">{analysis.kineticEnergy.toFixed(2)} J</div>
-          </div>
-          <div className="rounded bg-black/40 p-1.5">
-            <div className="text-amber-400">位置/弾性 V</div>
-            <div className="text-slate-100">{analysis.potentialEnergy.toFixed(2)} J</div>
-          </div>
-          <div className="rounded bg-black/40 p-1.5">
-            <div className="text-emerald-400">全 E=T+V</div>
-            <div className="text-slate-100">{analysis.totalEnergy.toFixed(2)} J</div>
-          </div>
-        </div>
-
-        {(analysis.rotationalEnergy > 1e-4 || analysis.elasticEnergy > 1e-4) && (
-          <div className="mb-2 flex gap-3 font-mono text-[10px] text-slate-400">
-            {analysis.rotationalEnergy > 1e-4 && (
-              <span>回転 T_rot: {analysis.rotationalEnergy.toFixed(2)} J</span>
-            )}
-            {analysis.elasticEnergy > 1e-4 && (
-              <span>弾性 U_el: {analysis.elasticEnergy.toFixed(2)} J</span>
-            )}
-          </div>
-        )}
-
+    <div className="text-xs">
+      <Section title="エネルギー">
         <EnergyChart history={energyHistory} />
-      </section>
+        <table className="w-full">
+          <tbody>
+            {SERIES.map((s) => (
+              <tr key={s.key} className={s.key === 'E' ? 'border-t border-ink font-bold' : ''}>
+                <th scope="row" className="py-1 text-left font-[inherit]">
+                  <span className="mr-2 inline-block w-3" style={{ color: s.color }}>
+                    {s.symbol}
+                  </span>
+                  {s.label}
+                </th>
+                <td className="py-1 text-right">{values[s.key].toFixed(2)} J</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {details.length > 0 && (
+          <p className="flex flex-wrap gap-x-4 text-[11px] text-ink-soft">
+            {details.map((d) => (
+              <span key={d.label}>
+                {d.label} <span className="whitespace-nowrap">{d.value.toFixed(2)} J</span>
+              </span>
+            ))}
+          </p>
+        )}
+        <p className="text-[11px] leading-relaxed text-ink-soft">
+          {analysis.hasNonConservativeForces
+            ? '摩擦・抵抗・駆動などがあるため、合計 E は一定になりません。'
+            : 'エネルギーを減らす力がないため、合計 E は一定に保たれます。'}
+        </p>
+      </Section>
 
-      {/* 運動方程式リスト */}
-      <section className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-        <h2 className="mb-2 font-semibold text-slate-100">導出された運動方程式</h2>
+      <Section title="運動方程式">
         {analysis.equations.length === 0 ? (
-          <p className="text-slate-500">質点や剛体を配置すると運動方程式がここに表示されます。</p>
+          <p className="text-ink-soft">質点か剛体を置くと、ここに式が出ます。</p>
         ) : (
-          <div className="space-y-2">
+          <ul className="-mx-4 border-t border-rule">
             {analysis.equations.map((eq) => {
               const selected = eq.kind === selectedKind && eq.id === selectedId;
               return (
-                <button
-                  key={`${eq.kind}_${eq.id}`}
-                  type="button"
-                  onClick={() => onSelectEntry(eq.kind, eq.id)}
-                  className={`block w-full rounded-md border p-2 text-left transition ${
-                    selected
-                      ? 'border-sky-400/60 bg-sky-500/10'
-                      : 'border-white/10 bg-black/30 hover:border-white/25'
-                  }`}
-                >
-                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-mono text-slate-400">
-                    <span
-                      className="inline-block h-2 w-2 rounded-full"
-                      style={{ backgroundColor: eq.color }}
-                    />
-                    <span>{eq.kind === 'particle' ? `質点 ${eq.label}` : eq.label}</span>
-                  </div>
-                  <KatexFormula latex={eq.latex} />
-                </button>
+                <li key={`${eq.kind}_${eq.id}`} className="border-b border-rule">
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onSelectEntry(eq.kind, eq.id)}
+                    className={`block w-full px-4 py-2 text-left ${
+                      selected ? 'bg-paper' : 'hover:bg-hover'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 text-[11px] text-ink-soft">
+                      <span
+                        className={`inline-block h-2.5 w-2.5 ${eq.kind === 'particle' ? 'rounded-full' : ''}`}
+                        style={{ backgroundColor: eq.color }}
+                      />
+                      {eq.kind === 'particle' ? `質点 ${eq.label}` : eq.label}
+                      {selected && <b className="text-ink">選択中</b>}
+                    </span>
+                    <KatexFormula latex={eq.latex} />
+                  </button>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
-      </section>
+      </Section>
     </div>
   );
 }
 
 function EnergyChart({ history }: { history: EnergyPoint[] }) {
-  const width = 280;
-  const height = 84;
+  const width = 300;
+  const height = 104;
+  const plotWidth = width - 16;
 
   if (history.length < 2) {
     return (
-      <div className="flex h-[84px] items-center justify-center rounded bg-black/30 text-[11px] text-slate-500">
-        再生するとグラフが描画されます
+      <div className="flex h-[104px] items-center justify-center bg-paper text-[11px] text-ink-soft">
+        再生すると、時間変化のグラフが出ます
       </div>
     );
   }
 
-  let minVal = Infinity;
-  let maxVal = -Infinity;
+  let minVal = 0;
+  let maxVal = 0;
   for (const pt of history) {
     minVal = Math.min(minVal, pt.T, pt.V, pt.E);
     maxVal = Math.max(maxVal, pt.T, pt.V, pt.E);
   }
-  const span = Math.max(maxVal - minVal, 1e-3);
-  const pad = span * 0.1;
+  const pad = Math.max(maxVal - minVal, 1e-3) * 0.08;
   const yMin = minVal - pad;
   const yMax = maxVal + pad;
+  const toY = (v: number) => height - ((v - yMin) / (yMax - yMin)) * height;
 
-  const toPoints = (getter: (pt: EnergyPoint) => number) =>
-    history
-      .map((pt, i) => {
-        const x = (i / (history.length - 1)) * width;
-        const y = height - ((getter(pt) - yMin) / (yMax - yMin)) * height;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
+  // 右端に系列名を直接書く。重なるときは上下にずらす
+  const last = history[history.length - 1];
+  const labels = SERIES.map((s) => ({ ...s, y: toY(last[s.key]) })).sort((a, b) => a.y - b.y);
+  labels.forEach((l, i) => {
+    l.y = Math.max(l.y, i === 0 ? 9 : labels[i - 1].y + 11);
+  });
+  const overflow = Math.max(0, labels[labels.length - 1].y - (height - 4));
+  for (const l of labels) l.y -= overflow;
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="h-[84px] w-full rounded bg-black/40">
-      <polyline fill="none" stroke="#38bdf8" strokeWidth="1.5" points={toPoints((p) => p.T)} />
-      <polyline fill="none" stroke="#fbbf24" strokeWidth="1.5" points={toPoints((p) => p.V)} />
-      <polyline fill="none" stroke="#34d399" strokeWidth="1.8" points={toPoints((p) => p.E)} />
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label="エネルギーの時間変化"
+      className="block w-full bg-paper"
+    >
+      <line x1="0" x2={plotWidth} y1={toY(0)} y2={toY(0)} stroke="#c3cccc" />
+      {SERIES.map((s) => (
+        <polyline
+          key={s.key}
+          fill="none"
+          stroke={s.color}
+          strokeWidth={s.width}
+          points={history
+            .map(
+              (pt, i) =>
+                `${((i / (history.length - 1)) * plotWidth).toFixed(1)},${toY(pt[s.key]).toFixed(1)}`
+            )
+            .join(' ')}
+        />
+      ))}
+      {labels.map((l) => (
+        <text key={l.key} x={plotWidth + 4} y={l.y + 1} fontSize="10" fontWeight="700" fill={l.color}>
+          {l.symbol}
+        </text>
+      ))}
     </svg>
   );
 }

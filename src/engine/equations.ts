@@ -1,3 +1,4 @@
+import { hasBreakableLinks } from './breakage';
 import { getParticlePhysicalRadius } from './collision';
 import {
   anchorSubscript,
@@ -9,6 +10,7 @@ import {
   type ForceContext,
   type ForceTarget,
 } from './forces';
+import { areDiscsTouching } from './joints';
 import { EntityIndex, type Anchor } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
 import type { Particle, Vec2, WallCurve, WorldState } from './types';
@@ -87,6 +89,22 @@ function describeConstraints(ctx: ForceContext, target: ForceTarget, terms: Equa
     );
   }
 
+  for (const sl of world.sliders) {
+    const a = entities.anchor(sl.targetId, sl.targetLocal);
+    if (!a || !isSelf(a)) continue;
+    const normal = `\\mathbf{N}_{\\text{slider}}`;
+    terms.force.push(normal);
+    if (sl.lockRotation) terms.torque.push(`\\tau_{\\text{slider}}`);
+    else pushLeverTorque(terms, a, normal);
+  }
+  for (const g of world.gears) {
+    if (g.bodyAId !== target.item.id && g.bodyBId !== target.item.id) continue;
+    const a = entities.body(g.bodyAId);
+    const b = entities.body(g.bodyBId);
+    if (!a || !b || (g.kind === 'mesh' && !areDiscsTouching(a, b))) continue;
+    terms.torque.push(`\\tau_{\\text{${g.kind === 'mesh' ? 'gear' : 'belt'}}}`);
+  }
+
   for (const pl of world.pulleys) {
     const axle = entities.anchor(pl.pulleyId, pl.pulleyLocal);
     const a = entities.anchor(pl.aId, pl.aLocal);
@@ -138,10 +156,12 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     if (law.isElastic) elasticEnergy += v;
   }
 
-  // 3. エネルギーが保存しない要因（力のほか、モーター・運動壁・摩擦）
+  // 3. エネルギーが保存しない要因（力のほか、モーター・可動範囲の端・破断・運動壁・摩擦）
   const hasNonConservativeForces =
     hasNonConservativeForce(ctx) ||
-    hinges.some((h) => h.motorEnabled) ||
+    hinges.some((h) => h.motorEnabled || h.limitEnabled) ||
+    world.sliders.some((sl) => sl.limitEnabled) ||
+    hasBreakableLinks(world) ||
     bodies.some((b) => b.motionType === 'kinematic') ||
     walls.some((w) => w.friction > 0) ||
     curves.some((c) => c.friction > 0);
@@ -226,6 +246,7 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
       if (h.motorEnabled) {
         rotTerms.push(`\\tau_{\\text{motor}}(\\omega^*=${formatNum(h.motorSpeed)})`);
       }
+      if (h.limitEnabled) rotTerms.push(`\\tau_{\\text{limit}}`);
     }
 
     transTerms.push(`\\sum \\mathbf{F}_{\\text{contact}}`);

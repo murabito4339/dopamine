@@ -5,20 +5,27 @@ import {
   generateCurvePoints,
   type FamousCurveKind,
 } from '../engine/curveUtils';
-import { linkEndLabel, linkTouches } from '../engine/links';
+import { loadRatio } from '../engine/breakage';
+import { areDiscsTouching } from '../engine/joints';
+import { EntityIndex, linkEndLabel, linkTouches, sliderOffsets } from '../engine/links';
 import { computeBodyInertia } from '../engine/rigidBodyUtils';
 import type {
   BodyMotionType,
   BodyShape,
+  Breakable,
   CurveMode,
   CurveSpec,
+  GearKind,
+  GearLink,
   KinematicMotion,
   LinkEnds,
+  Slider,
   ThrusterMode,
   WallCurve,
   WorldState,
 } from '../engine/types';
 import type { Selection } from './CanvasView';
+import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
 
 interface InspectorProps {
   worldRef: MutableRefObject<WorldState>;
@@ -48,9 +55,9 @@ function ensureKinematic(body: { kinematic?: KinematicMotion }): KinematicMotion
 }
 
 const MOTION_OPTIONS: { value: BodyMotionType; label: string }[] = [
-  { value: 'static', label: 'Static' },
-  { value: 'dynamic', label: 'Dynamic' },
-  { value: 'kinematic', label: 'Kinematic' },
+  { value: 'static', label: '固定' },
+  { value: 'dynamic', label: '自由' },
+  { value: 'kinematic', label: '決まった動き' },
 ];
 
 const THRUSTER_MODES: { value: ThrusterMode; label: string }[] = [
@@ -58,6 +65,37 @@ const THRUSTER_MODES: { value: ThrusterMode; label: string }[] = [
   { value: 'oscillating', label: '周期外力' },
   { value: 'manual', label: '手動噴射' },
 ];
+
+const GEAR_KINDS: { value: GearKind; label: string }[] = [
+  { value: 'mesh', label: '歯車（逆に回る）' },
+  { value: 'belt', label: 'ベルト（同じ向き）' },
+];
+
+const endsLabel = (world: WorldState, link: LinkEnds) =>
+  `${linkEndLabel(world, link.aId, link.aLocal)} – ${linkEndLabel(world, link.bId, link.bLocal)}`;
+
+/** 取り付いている点を動かさずに、スライダーの向きだけを変える */
+function rotateSliderAround(world: WorldState, slider: Slider, angle: number): void {
+  const anchor = new EntityIndex(world).anchor(slider.targetId, slider.targetLocal);
+  if (anchor) {
+    const { along } = sliderOffsets(slider, anchor);
+    slider.x = anchor.x - along * Math.cos(angle);
+    slider.y = anchor.y - along * Math.sin(angle);
+  }
+  slider.angle = angle;
+}
+
+function describeGearRatio(world: WorldState, gear: GearLink): string {
+  const [a, b] = [gear.bodyAId, gear.bodyBId].map((id) => world.bodies.find((x) => x.id === id));
+  if (a?.shape.kind !== 'circle' || b?.shape.kind !== 'circle') {
+    return '円盤どうしのときだけ働きます。';
+  }
+  if (gear.kind === 'mesh' && !areDiscsTouching(a, b)) {
+    return '離れているので、いまは力が伝わりません。近づけるとかみ合います。';
+  }
+  const ratio = a.shape.radius / b.shape.radius;
+  return `B${a.label} が 1 回転すると、B${b.label} は ${ratio.toFixed(2)} 回転します。`;
+}
 
 const CURVE_MODES: { value: CurveMode; label: string }[] = [
   { value: 'ramp', label: '台 (片面接触)' },
@@ -102,6 +140,12 @@ export function Inspector({
     selection?.kind === 'hinge'
       ? world.hinges.find((h) => h.id === selection.id) ?? null
       : null;
+  const slider =
+    selection?.kind === 'slider'
+      ? world.sliders.find((sl) => sl.id === selection.id) ?? null
+      : null;
+  const gear =
+    selection?.kind === 'gear' ? world.gears.find((g) => g.id === selection.id) ?? null : null;
   const thruster =
     selection?.kind === 'thruster'
       ? world.thrusters.find((th) => th.id === selection.id) ?? null
@@ -130,179 +174,128 @@ export function Inspector({
   /** 選択中の質点・剛体につながるバネ・棒・紐の一覧 */
   const connectedLinks = (
     <>
-      {connectedSprings.length > 0 && (
-        <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
-          <div className="text-[11px] font-medium text-slate-400">接続中のバネ</div>
-          {connectedSprings.map((s) => (
-            <div key={s.id} className="space-y-1.5 rounded bg-black/30 p-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span>
-                  {linkEndLabel(world, s.aId, s.aLocal)} 〰 {linkEndLabel(world, s.bId, s.bLocal)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    world.springs = world.springs.filter((item) => item.id !== s.id);
-                    onMutateWorld();
-                  }}
-                  className="text-rose-400 hover:underline"
-                >
-                  切断
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                <NumberField
-                  label="k"
-                  value={s.k}
-                  step={1}
-                  min={0}
-                  onChange={(v) => {
-                    s.k = Math.max(0, v);
-                    onMutateWorld();
-                  }}
-                />
-                <NumberField
-                  label="減衰 c"
-                  value={s.damping}
-                  step={0.05}
-                  min={0}
-                  onChange={(v) => {
-                    s.damping = Math.max(0, v);
-                    onMutateWorld();
-                  }}
-                />
-                <NumberField
-                  label="自然長"
-                  value={s.restLength}
-                  step={0.05}
-                  min={0.05}
-                  onChange={(v) => {
-                    s.restLength = Math.max(0.05, v);
-                    onMutateWorld();
-                  }}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {connectedRods.length > 0 && (
-        <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
-          <div className="text-[11px] font-medium text-slate-400">接続中の棒（剛体拘束）</div>
-          {connectedRods.map((r) => (
-            <div
-              key={r.id}
-              className="flex items-center justify-between gap-2 rounded bg-black/30 p-2"
-            >
-              <span className="text-[11px]">
-                {linkEndLabel(world, r.aId, r.aLocal)} — {linkEndLabel(world, r.bId, r.bLocal)}
-              </span>
-              <input
-                type="number"
-                step={0.05}
-                min={0.05}
-                value={Number(r.length.toFixed(2))}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val)) {
-                    r.length = Math.max(0.05, val);
-                    onMutateWorld();
-                  }
-                }}
-                className="w-20 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-right text-slate-200"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  world.rods = world.rods.filter((item) => item.id !== r.id);
-                  onMutateWorld();
-                }}
-                className="text-[11px] text-rose-400 hover:underline"
-              >
-                切断
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {connectedRopes.length > 0 && (
-        <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
-          <div className="text-[11px] font-medium text-amber-300/90">接続中の紐（たるみ可）</div>
-          {connectedRopes.map((rp) => (
-            <div
-              key={rp.id}
-              className="flex items-center justify-between gap-2 rounded bg-black/30 p-2"
-            >
-              <span className="text-[11px]">
-                {linkEndLabel(world, rp.aId, rp.aLocal)} ⌒ {linkEndLabel(world, rp.bId, rp.bLocal)}
-              </span>
-              <input
-                type="number"
-                step={0.05}
-                min={0.05}
-                value={Number(rp.length.toFixed(2))}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (Number.isFinite(val)) {
-                    rp.length = Math.max(0.05, val);
-                    onMutateWorld();
-                  }
-                }}
-                className="w-20 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-right text-slate-200"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  world.ropes = world.ropes.filter((item) => item.id !== rp.id);
-                  onMutateWorld();
-                }}
-                className="text-[11px] text-rose-400 hover:underline"
-              >
-                切断
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {connectedSprings.map((s) => (
+        <LinkEditor
+          key={s.id}
+          title={`バネ ${endsLabel(world, s)}`}
+          link={s}
+          onMutate={onMutateWorld}
+          onCut={() => {
+            world.springs = world.springs.filter((item) => item.id !== s.id);
+            onMutateWorld();
+          }}
+        >
+          <NumberField
+            label="ばね定数 k"
+            value={s.k}
+            step={1}
+            min={0}
+            onChange={(v) => {
+              s.k = Math.max(0, v);
+              onMutateWorld();
+            }}
+          />
+          <NumberField
+            label="減衰 c"
+            value={s.damping}
+            step={0.05}
+            min={0}
+            onChange={(v) => {
+              s.damping = Math.max(0, v);
+              onMutateWorld();
+            }}
+          />
+          <NumberField
+            label="自然長 (m)"
+            value={s.restLength}
+            step={0.05}
+            min={0.05}
+            onChange={(v) => {
+              s.restLength = Math.max(0.05, v);
+              onMutateWorld();
+            }}
+          />
+        </LinkEditor>
+      ))}
+      {[
+        ...connectedRods.map((link) => ({ link, name: '棒' })),
+        ...connectedRopes.map((link) => ({ link, name: '紐' })),
+      ].map(({ link, name }) => (
+        <LinkEditor
+          key={link.id}
+          title={`${name} ${endsLabel(world, link)}`}
+          link={link}
+          onMutate={onMutateWorld}
+          onCut={() => {
+            world.rods = world.rods.filter((item) => item.id !== link.id);
+            world.ropes = world.ropes.filter((item) => item.id !== link.id);
+            onMutateWorld();
+          }}
+        >
+          <NumberField
+            label="長さ (m)"
+            value={link.length}
+            step={0.05}
+            min={0.05}
+            onChange={(v) => {
+              link.length = Math.max(0.05, v);
+              onMutateWorld();
+            }}
+          />
+        </LinkEditor>
+      ))}
     </>
   );
 
   const hasSelection =
-    particle || body || wall || curve || pulley || torsion || hinge || thruster;
+    particle ||
+    body ||
+    wall ||
+    curve ||
+    pulley ||
+    torsion ||
+    hinge ||
+    slider ||
+    gear ||
+    thruster;
 
   const title = particle
-    ? '選択中の質点'
+    ? '質点'
     : body
-    ? '選択中の剛体'
+    ? '剛体'
     : pulley
-    ? '選択中の滑車'
+    ? '滑車'
     : torsion
-    ? '選択中のねじりばね'
+    ? 'ねじりばね'
     : hinge
-    ? '選択中の回転ジョイント'
+    ? '回転軸'
+    : slider
+    ? 'スライダー'
+    : gear
+    ? gear.kind === 'mesh'
+      ? '歯車のかみ合わせ'
+      : 'ベルト'
     : thruster
-    ? '選択中のスラスター'
+    ? 'スラスター'
     : wall
-    ? '選択中の直線壁/台'
+    ? '直線壁'
     : curve
     ? curve.mode === 'rail'
-      ? '選択中の曲線レール'
-      : '選択中の曲線台'
-    : '選択中のオブジェクト';
+      ? '曲線レール'
+      : '曲線台'
+    : '選択なし';
 
   return (
-    <div className="space-y-4 text-xs text-slate-300">
+    <div className="text-xs">
       {/* 選択中の要素 */}
-      <section className="rounded-lg border border-white/10 bg-white/[0.03] p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="font-semibold text-slate-100">{title}</h2>
+      <section className="border-t border-ink px-4 pt-2.5 pb-5">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-[13px] font-bold">{title}</h2>
           {selection && hasSelection && (
             <button
               type="button"
               onClick={() => onDeleteSelection(selection)}
-              className="rounded bg-rose-500/20 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/30"
+              className="danger-link"
             >
               削除
             </button>
@@ -310,8 +303,8 @@ export function Inspector({
         </div>
 
         {!hasSelection && (
-          <p className="text-slate-500">
-            キャンバス上の質点・剛体・滑車・ねじりばね・回転軸・スラスター・壁・曲線をクリックするとパラメータを編集できます。
+          <p className="leading-relaxed text-ink-soft">
+            キャンバス上のものをクリックすると、ここで数値を変えられます。
           </p>
         )}
 
@@ -319,32 +312,24 @@ export function Inspector({
         {particle && (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 font-mono text-sm text-white">
+              <span className="flex items-center gap-2 text-sm">
                 <span
                   className="inline-block h-3 w-3 rounded-full"
                   style={{ backgroundColor: particle.color }}
                 />
                 P{particle.label}
               </span>
-              <label className="flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  checked={particle.isFixed}
-                  onChange={(e) => {
-                    particle.isFixed = e.target.checked;
+              <CheckField label="固定ピン" checked={particle.isFixed} onChange={(checked) => {
+                    particle.isFixed = checked;
                     if (particle.isFixed) {
                       particle.vx = 0;
                       particle.vy = 0;
                     }
                     onMutateWorld();
-                  }}
-                  className="accent-sky-400"
-                />
-                <span>固定ピン</span>
-              </label>
+}} />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
               <NumberField
                 label="質量 m (kg)"
                 value={particle.mass}
@@ -364,18 +349,6 @@ export function Inspector({
                   onMutateWorld();
                 }}
               />
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-slate-400">カラー</span>
-                <input
-                  type="color"
-                  value={particle.color}
-                  onChange={(e) => {
-                    particle.color = e.target.value;
-                    onMutateWorld();
-                  }}
-                  className="h-7 w-full cursor-pointer rounded border border-white/10 bg-transparent"
-                />
-              </div>
               <NumberField
                 label="位置 X (m)"
                 value={particle.x}
@@ -416,6 +389,18 @@ export function Inspector({
                   onMutateWorld();
                 }}
               />
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-ink-soft">色</span>
+                <input
+                  type="color"
+                  value={particle.color}
+                  onChange={(e) => {
+                    particle.color = e.target.value;
+                    onMutateWorld();
+                  }}
+                  className="swatch w-full"
+                />
+              </div>
             </div>
 
             {connectedLinks}
@@ -426,49 +411,34 @@ export function Inspector({
         {body && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="flex items-center gap-2 font-mono text-sm text-white">
+              <span className="flex items-center gap-2 text-sm">
                 <span
-                  className="inline-block h-3 w-3 rounded-sm"
+                  className="inline-block h-3 w-3"
                   style={{ backgroundColor: body.color }}
                 />
                 B{body.label}
               </span>
-              <span className="rounded bg-white/10 px-2 py-0.5 text-[11px] text-slate-300">
+              <span className="text-[11px] text-ink-soft">
                 {getShapeLabel(body.shape)}
               </span>
             </div>
 
             <div className="space-y-1">
-              <span className="text-[11px] text-slate-400">運動モード</span>
-              <div className="grid grid-cols-3 gap-1 rounded bg-black/30 p-1">
-                {MOTION_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      body.motionType = opt.value;
-                      if (opt.value === 'static') {
+              <span className="text-[11px] text-ink-soft">動き方</span>
+              <Segmented options={MOTION_OPTIONS} value={body.motionType} onChange={(value) => {
+                      body.motionType = value;
+                      if (value === 'static') {
                         body.vx = 0;
                         body.vy = 0;
                         body.omega = 0;
-                      } else if (opt.value === 'kinematic') {
+                      } else if (value === 'kinematic') {
                         ensureKinematic(body);
                       }
                       onMutateWorld();
-                    }}
-                    className={`rounded py-1 text-[10px] font-medium transition ${
-                      body.motionType === opt.value
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+}} />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
               {body.shape.kind === 'circle' && (
                 <NumberField
                   label="半径 r (m)"
@@ -527,7 +497,7 @@ export function Inspector({
               )}
 
               <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-slate-400">カラー</span>
+                <span className="text-[11px] text-ink-soft">色</span>
                 <input
                   type="color"
                   value={body.color}
@@ -535,12 +505,12 @@ export function Inspector({
                     body.color = e.target.value;
                     onMutateWorld();
                   }}
-                  className="h-7 w-full cursor-pointer rounded border border-white/10 bg-transparent"
+                  className="swatch w-full"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
               <NumberField
                 label="質量 m (kg)"
                 value={body.mass}
@@ -561,14 +531,6 @@ export function Inspector({
                   onMutateWorld();
                 }}
               />
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-slate-400">慣性モーメント I</span>
-                <div className="flex h-7 items-center justify-end rounded border border-white/10 bg-black/40 px-2 font-mono text-[11px] text-slate-300">
-                  {body.motionType === 'dynamic'
-                    ? `${computeBodyInertia(body.shape, body.mass).toFixed(3)} kg·m²`
-                    : '∞'}
-                </div>
-              </div>
               <NumberField
                 label="位置 X (m)"
                 value={body.x}
@@ -610,10 +572,18 @@ export function Inspector({
                   }}
                 />
               )}
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] text-ink-soft">慣性モーメント I</span>
+                <div className="py-1 text-right">
+                  {body.motionType === 'dynamic'
+                    ? `${computeBodyInertia(body.shape, body.mass).toFixed(3)} kg·m²`
+                    : '∞'}
+                </div>
+              </div>
             </div>
 
             {body.motionType === 'dynamic' && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                 <NumberField
                   label="速度 Vx (m/s)"
                   value={body.vx}
@@ -636,9 +606,9 @@ export function Inspector({
             )}
 
             {body.motionType === 'kinematic' && (
-              <div className="space-y-2 rounded border border-sky-400/20 bg-sky-500/5 p-2">
-                <div className="text-[11px] font-medium text-sky-300">駆動・振動パラメータ</div>
-                <div className="grid grid-cols-2 gap-2">
+              <div className="subsection space-y-2.5">
+                <div className="text-[11px] font-bold">動きの設定</div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                   <NumberField
                     label="定常速度 Vx (m/s)"
                     value={ensureKinematic(body).vx}
@@ -667,7 +637,7 @@ export function Inspector({
                     }}
                   />
                   <NumberField
-                    label="振動数 freq (Hz)"
+                    label="振動数 (Hz)"
                     value={ensureKinematic(body).freq}
                     step={0.1}
                     min={0}
@@ -677,7 +647,7 @@ export function Inspector({
                     }}
                   />
                   <NumberField
-                    label="振幅 AmpX (m)"
+                    label="振幅 X (m)"
                     value={ensureKinematic(body).ampX}
                     step={0.05}
                     min={0}
@@ -687,7 +657,7 @@ export function Inspector({
                     }}
                   />
                   <NumberField
-                    label="振幅 AmpY (m)"
+                    label="振幅 Y (m)"
                     value={ensureKinematic(body).ampY}
                     step={0.05}
                     min={0}
@@ -700,7 +670,7 @@ export function Inspector({
               </div>
             )}
 
-            <div className="space-y-2 border-t border-white/10 pt-2">
+            <div className="subsection space-y-2">
               <SliderField
                 label="反発係数 e"
                 value={body.restitution}
@@ -735,12 +705,12 @@ export function Inspector({
         {pulley && (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-mono text-amber-300">
+              <span className="whitespace-nowrap">
                 {linkEndLabel(world, pulley.aId, pulley.aLocal)} — [軸{' '}
                 {linkEndLabel(world, pulley.pulleyId, pulley.pulleyLocal)}] —{' '}
                 {linkEndLabel(world, pulley.bId, pulley.bLocal)}
               </span>
-              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+              <span className="text-ink-soft">
                 {(pulley.pulleyLocal
                   ? world.bodies.find((b) => b.id === pulley.pulleyId)?.motionType === 'static'
                   : world.particles.find((p) => p.id === pulley.pulleyId)?.isFixed)
@@ -764,10 +734,10 @@ export function Inspector({
         {/* ねじりばね編集 */}
         {torsion && (
           <div className="space-y-2.5">
-            <div className="font-mono text-[11px] text-violet-300">
+            <div className="text-[11px]">
               P{getLabel(torsion.aId)} — [支点 P{getLabel(torsion.centerId)}] — P{getLabel(torsion.bId)}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
               <NumberField
                 label="ばね定数 k (N·m/rad)"
                 value={torsion.k}
@@ -804,26 +774,18 @@ export function Inspector({
         {/* 回転ジョイント＋モーター編集 */}
         {hinge && (
           <div className="space-y-3">
-            <div className="font-mono text-[11px] text-sky-300">
-              B{getBodyLabel(hinge.bodyAId)} ⚙{' '}
-              {hinge.bodyBId ? `B${getBodyLabel(hinge.bodyBId)}` : '背景ピン'}
+            <div className="text-[11px]">
+              B{getBodyLabel(hinge.bodyAId)} と{' '}
+              {hinge.bodyBId ? `B${getBodyLabel(hinge.bodyBId)}` : '背景'}
             </div>
 
-            <div className="space-y-2 rounded border border-sky-400/20 bg-sky-500/5 p-2">
-              <label className="flex cursor-pointer items-center justify-between">
-                <span className="font-medium text-sky-300">モーター駆動</span>
-                <input
-                  type="checkbox"
-                  checked={hinge.motorEnabled}
-                  onChange={(e) => {
-                    hinge.motorEnabled = e.target.checked;
+            <div className="subsection space-y-2.5">
+              <CheckField label="モーター駆動" checked={hinge.motorEnabled} onChange={(checked) => {
+                    hinge.motorEnabled = checked;
                     onMutateWorld();
-                  }}
-                  className="accent-sky-400"
-                />
-              </label>
+}} />
               {hinge.motorEnabled && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                   <NumberField
                     label="目標角速度 ω (rad/s)"
                     value={hinge.motorSpeed}
@@ -847,21 +809,13 @@ export function Inspector({
               )}
             </div>
 
-            <div className="space-y-2 rounded border border-violet-400/20 bg-violet-500/5 p-2">
-              <label className="flex cursor-pointer items-center justify-between">
-                <span className="font-medium text-violet-300">内蔵角度ばね</span>
-                <input
-                  type="checkbox"
-                  checked={hinge.springEnabled}
-                  onChange={(e) => {
-                    hinge.springEnabled = e.target.checked;
+            <div className="subsection space-y-2.5">
+              <CheckField label="内蔵角度ばね" checked={hinge.springEnabled} onChange={(checked) => {
+                    hinge.springEnabled = checked;
                     onMutateWorld();
-                  }}
-                  className="accent-violet-400"
-                />
-              </label>
+}} />
               {hinge.springEnabled && (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                   <NumberField
                     label="k (N·m/rad)"
                     value={hinge.springK}
@@ -894,40 +848,168 @@ export function Inspector({
                 </div>
               )}
             </div>
+
+            <div className="subsection space-y-2.5">
+              <CheckField
+                label="曲がる範囲を制限する"
+                checked={hinge.limitEnabled ?? false}
+                onChange={(checked) => {
+                  hinge.limitEnabled = checked;
+                  hinge.limitLower ??= -Math.PI / 4;
+                  hinge.limitUpper ??= Math.PI / 4;
+                  onMutateWorld();
+                }}
+              />
+              {hinge.limitEnabled && (
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+                  <NumberField
+                    label="下限 (°)"
+                    value={((hinge.limitLower ?? 0) * 180) / Math.PI}
+                    step={5}
+                    onChange={(deg) => {
+                      const max = ((hinge.limitUpper ?? 0) * 180) / Math.PI;
+                      hinge.limitLower = (Math.max(-175, Math.min(max, deg)) * Math.PI) / 180;
+                      onMutateWorld();
+                    }}
+                  />
+                  <NumberField
+                    label="上限 (°)"
+                    value={((hinge.limitUpper ?? 0) * 180) / Math.PI}
+                    step={5}
+                    onChange={(deg) => {
+                      const min = ((hinge.limitLower ?? 0) * 180) / Math.PI;
+                      hinge.limitUpper = (Math.min(175, Math.max(min, deg)) * Math.PI) / 180;
+                      onMutateWorld();
+                    }}
+                  />
+                  <p className="col-span-2 text-[11px] text-ink-soft">
+                    つないだときの向きを 0° として、反時計回りが正です。
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {hinge.bodyBId && (
+              <div className="subsection">
+                <CheckField
+                  label="つないだ剛体どうしを衝突させない"
+                  checked={hinge.noCollide ?? false}
+                  onChange={(checked) => {
+                    hinge.noCollide = checked;
+                    onMutateWorld();
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="subsection">
+              <BreakField link={hinge} onMutate={onMutateWorld} />
+            </div>
+          </div>
+        )}
+
+        {/* スライダー編集 */}
+        {slider && (
+          <div className="space-y-3">
+            <p className="text-[11px]">
+              {linkEndLabel(world, slider.targetId, slider.targetLocal)}
+            </p>
+            <NumberField
+              label="動く向き (°)"
+              value={(slider.angle * 180) / Math.PI}
+              step={5}
+              onChange={(deg) => {
+                rotateSliderAround(world, slider, (deg * Math.PI) / 180);
+                onMutateWorld();
+              }}
+            />
+            {slider.targetLocal && (
+              <div className="subsection">
+                <CheckField
+                  label="剛体の向きを保つ"
+                  checked={slider.lockRotation}
+                  onChange={(checked) => {
+                    slider.lockRotation = checked;
+                    const target = world.bodies.find((b) => b.id === slider.targetId);
+                    if (target) slider.restAngle = target.angle;
+                    onMutateWorld();
+                  }}
+                />
+              </div>
+            )}
+            <div className="subsection space-y-2.5">
+              <CheckField
+                label="動く範囲を制限する"
+                checked={slider.limitEnabled}
+                onChange={(checked) => {
+                  slider.limitEnabled = checked;
+                  onMutateWorld();
+                }}
+              />
+              {slider.limitEnabled && (
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+                  <NumberField
+                    label="手前の端 (m)"
+                    value={slider.minOffset}
+                    step={0.1}
+                    onChange={(v) => {
+                      slider.minOffset = Math.min(v, slider.maxOffset);
+                      onMutateWorld();
+                    }}
+                  />
+                  <NumberField
+                    label="先の端 (m)"
+                    value={slider.maxOffset}
+                    step={0.1}
+                    onChange={(v) => {
+                      slider.maxOffset = Math.max(v, slider.minOffset);
+                      onMutateWorld();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 歯車・ベルト編集 */}
+        {gear && (
+          <div className="space-y-3">
+            <p className="text-[11px]">
+              B{getBodyLabel(gear.bodyAId)} と B{getBodyLabel(gear.bodyBId)}
+            </p>
+            <Segmented
+              options={GEAR_KINDS}
+              value={gear.kind}
+              onChange={(value) => {
+                gear.kind = value;
+                gear.phase = undefined;
+                onMutateWorld();
+              }}
+            />
+            <p className="text-ink-soft">
+              {describeGearRatio(world, gear)}
+              半径の比で決まるので、円盤の半径を変えると速さの比も変わります。
+            </p>
           </div>
         )}
 
         {/* スラスター編集 */}
         {thruster && (
           <div className="space-y-3">
-            <div className="font-mono text-[11px] text-orange-300">
+            <div className="text-[11px]">
               装着先:{' '}
               {thruster.targetKind === 'particle'
                 ? `質点 P${getLabel(thruster.targetId)}`
                 : `剛体 B${getBodyLabel(thruster.targetId)}`}
             </div>
 
-            <div className="grid grid-cols-3 gap-1 rounded bg-black/30 p-1">
-              {THRUSTER_MODES.map((m) => (
-                <button
-                  key={m.value}
-                  type="button"
-                  onClick={() => {
-                    thruster.mode = m.value;
+            <Segmented options={THRUSTER_MODES} value={thruster.mode} onChange={(value) => {
+                    thruster.mode = value;
                     onMutateWorld();
-                  }}
-                  className={`rounded py-1 text-[10px] font-medium transition ${
-                    thruster.mode === m.value
-                      ? 'bg-orange-400 text-slate-950'
-                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+}} />
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
               <NumberField
                 label="基準推力 F (N)"
                 value={thruster.force}
@@ -971,7 +1053,7 @@ export function Inspector({
             </div>
 
             {thruster.mode === 'oscillating' && (
-              <div className="grid grid-cols-2 gap-2 rounded border border-orange-400/20 bg-orange-500/5 p-2">
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                 <NumberField
                   label="振幅 Fa (N)"
                   value={thruster.oscAmplitude}
@@ -995,18 +1077,10 @@ export function Inspector({
             )}
 
             {thruster.mode === 'manual' && (
-              <label className="flex cursor-pointer items-center justify-between rounded border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5">
-                <span className="text-sky-300">手動噴射 ON/OFF</span>
-                <input
-                  type="checkbox"
-                  checked={thruster.manualActive}
-                  onChange={(e) => {
-                    thruster.manualActive = e.target.checked;
+              <CheckField label="手動噴射 ON/OFF" checked={thruster.manualActive} onChange={(checked) => {
+                    thruster.manualActive = checked;
                     onMutateWorld();
-                  }}
-                  className="accent-sky-400"
-                />
-              </label>
+}} />
             )}
           </div>
         )}
@@ -1039,7 +1113,7 @@ export function Inspector({
               }}
             />
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400">カラー</span>
+              <span className="text-[11px] text-ink-soft">色</span>
               <input
                 type="color"
                 value={wall.color}
@@ -1047,7 +1121,7 @@ export function Inspector({
                   wall.color = e.target.value;
                   onMutateWorld();
                 }}
-                className="h-7 w-24 cursor-pointer rounded border border-white/10 bg-transparent"
+                className="swatch w-24"
               />
             </div>
           </div>
@@ -1056,32 +1130,15 @@ export function Inspector({
         {/* 有名曲線台・レール編集 */}
         {curve && (
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-1 rounded bg-black/30 p-1">
-              {CURVE_MODES.map((m) => (
-                <button
-                  key={m.value}
-                  type="button"
-                  onClick={() => {
-                    curve.mode = m.value;
+            <Segmented options={CURVE_MODES} value={curve.mode} onChange={(value) => {
+                    curve.mode = value;
                     onMutateWorld();
-                  }}
-                  className={`rounded py-1 text-[11px] font-medium transition ${
-                    curve.mode === m.value
-                      ? m.value === 'rail'
-                        ? 'bg-pink-400 text-slate-950'
-                        : 'bg-cyan-400 text-slate-950'
-                      : 'text-slate-400 hover:bg-white/10 hover:text-slate-200'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+}} />
 
             {curve.spec && curve.spec.kind !== 'custom' && (
-              <div className="space-y-2 rounded border border-white/10 bg-black/25 p-2">
+              <div className="space-y-2.5">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-slate-400">曲線の種類</span>
+                  <span className="text-[11px] text-ink-soft">曲線の種類</span>
                   <select
                     value={curve.spec.kind}
                     onChange={(e) => {
@@ -1095,7 +1152,7 @@ export function Inspector({
                       curve.points = generateCurvePoints(curve.spec);
                       onMutateWorld();
                     }}
-                    className="rounded border border-white/15 bg-slate-900 px-2 py-1 text-xs text-slate-200 outline-none focus:border-sky-400"
+                    className="field"
                   >
                     {CURVE_KIND_META.map((item) => (
                       <option key={item.kind} value={item.kind}>
@@ -1105,7 +1162,7 @@ export function Inspector({
                   </select>
                 </label>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                   <NumberField
                     label="基準 X (m)"
                     value={curve.spec.originX}
@@ -1204,7 +1261,7 @@ export function Inspector({
               }}
             />
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-slate-400">カラー</span>
+              <span className="text-[11px] text-ink-soft">色</span>
               <input
                 type="color"
                 value={curve.color}
@@ -1212,7 +1269,7 @@ export function Inspector({
                   curve.color = e.target.value;
                   onMutateWorld();
                 }}
-                className="h-7 w-24 cursor-pointer rounded border border-white/10 bg-transparent"
+                className="swatch w-24"
               />
             </div>
           </div>
@@ -1220,15 +1277,15 @@ export function Inspector({
       </section>
 
       {/* 環境設定（左のツールと同じ分野分け） */}
-      <EnvironmentSection title="座標系" accent="text-emerald-300">
+      <Section title="座標系">
         {frame.kind === 'inertial' && (
-          <p className="leading-relaxed text-slate-400">
+          <p className="leading-relaxed text-ink-soft">
             慣性系です。見かけの力は現れません。左のリストで回転系・加速系に切り替えられます。
           </p>
         )}
         {frame.kind === 'rotating' && (
           <>
-            <p className="leading-relaxed text-slate-400">
+            <p className="leading-relaxed text-ink-soft">
               原点を軸に回る系です。遠心力とコリオリ力が加わります。
             </p>
             <SliderField
@@ -1243,26 +1300,18 @@ export function Inspector({
                 onMutateWorld();
               }}
             />
-            <label className="flex cursor-pointer items-center justify-between">
-              <span>慣性系から見た姿で描く</span>
-              <input
-                type="checkbox"
-                checked={frame.viewFromInertial}
-                onChange={(e) => {
-                  frame.viewFromInertial = e.target.checked;
+            <CheckField label="慣性系から見た姿で描く" checked={frame.viewFromInertial} onChange={(checked) => {
+                  frame.viewFromInertial = checked;
                   onMutateWorld();
-                }}
-                className="accent-emerald-400"
-              />
-            </label>
+}} />
           </>
         )}
         {frame.kind === 'accelerating' && (
           <>
-            <p className="leading-relaxed text-slate-400">
+            <p className="leading-relaxed text-ink-soft">
               加速度 A で動く乗り物の中の系です。すべての物体に慣性力 −mA が加わります。
             </p>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
               <NumberField
                 label="加速度 Ax (m/s²)"
                 value={frame.accelX}
@@ -1284,21 +1333,13 @@ export function Inspector({
             </div>
           </>
         )}
-      </EnvironmentSection>
+      </Section>
 
-      <EnvironmentSection title="力学" accent="text-sky-300">
-        <label className="flex cursor-pointer items-center justify-between">
-          <span>一様重力 (下向き)</span>
-          <input
-            type="checkbox"
-            checked={settings.gravityEnabled}
-            onChange={(e) => {
-              settings.gravityEnabled = e.target.checked;
+      <Section title="力学">
+        <CheckField label="一様重力 (下向き)" checked={settings.gravityEnabled} onChange={(checked) => {
+              settings.gravityEnabled = checked;
               onMutateWorld();
-            }}
-            className="accent-sky-400"
-          />
-        </label>
+}} />
         {settings.gravityEnabled && (
           <SliderField
             label="重力加速度 g"
@@ -1314,19 +1355,11 @@ export function Inspector({
           />
         )}
 
-        <div className="border-t border-white/10 pt-2">
-          <label className="flex cursor-pointer items-center justify-between">
-            <span>質点間の万有引力</span>
-            <input
-              type="checkbox"
-              checked={settings.universalGravitationEnabled}
-              onChange={(e) => {
-                settings.universalGravitationEnabled = e.target.checked;
+        <div className="subsection">
+          <CheckField label="質点間の万有引力" checked={settings.universalGravitationEnabled} onChange={(checked) => {
+                settings.universalGravitationEnabled = checked;
                 onMutateWorld();
-              }}
-              className="accent-sky-400"
-            />
-          </label>
+}} />
           {settings.universalGravitationEnabled && (
             <div className="mt-2">
               <SliderField
@@ -1345,19 +1378,11 @@ export function Inspector({
           )}
         </div>
 
-        <div className="space-y-2 border-t border-white/10 pt-2">
-          <label className="flex cursor-pointer items-center justify-between">
-            <span>質点同士の衝突</span>
-            <input
-              type="checkbox"
-              checked={settings.particleCollisionsEnabled}
-              onChange={(e) => {
-                settings.particleCollisionsEnabled = e.target.checked;
+        <div className="subsection space-y-2">
+          <CheckField label="質点同士の衝突" checked={settings.particleCollisionsEnabled} onChange={(checked) => {
+                settings.particleCollisionsEnabled = checked;
                 onMutateWorld();
-              }}
-              className="accent-sky-400"
-            />
-          </label>
+}} />
           {settings.particleCollisionsEnabled && (
             <div className="space-y-2 pt-1">
               <SliderField
@@ -1388,7 +1413,7 @@ export function Inspector({
           )}
         </div>
 
-        <div className="space-y-2.5 border-t border-white/10 pt-2">
+        <div className="subsection space-y-2.5">
           <SliderField
             label="空気抵抗 (速度に比例)"
             value={settings.airDrag}
@@ -1414,10 +1439,10 @@ export function Inspector({
             }}
           />
         </div>
-      </EnvironmentSection>
+      </Section>
 
-      <EnvironmentSection title="電磁気学" accent="text-amber-300">
-        <div className="grid grid-cols-2 gap-2">
+      <Section title="電磁気学">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
           <NumberField
             label="電場 Ex (V/m)"
             value={settings.electricFieldX}
@@ -1449,19 +1474,11 @@ export function Inspector({
             onMutateWorld();
           }}
         />
-        <div className="border-t border-white/10 pt-2">
-          <label className="flex cursor-pointer items-center justify-between">
-            <span>電荷どうしのクーロン力</span>
-            <input
-              type="checkbox"
-              checked={settings.coulombEnabled}
-              onChange={(e) => {
-                settings.coulombEnabled = e.target.checked;
+        <div className="subsection">
+          <CheckField label="電荷どうしのクーロン力" checked={settings.coulombEnabled} onChange={(checked) => {
+                settings.coulombEnabled = checked;
                 onMutateWorld();
-              }}
-              className="accent-sky-400"
-            />
-          </label>
+}} />
           {settings.coulombEnabled && (
             <div className="mt-2">
               <SliderField
@@ -1479,9 +1496,9 @@ export function Inspector({
             </div>
           )}
         </div>
-      </EnvironmentSection>
+      </Section>
 
-      <EnvironmentSection title="計算と表示" accent="text-slate-100">
+      <Section title="計算と表示">
         <SliderField
           label="軌跡の長さ"
           value={settings.maxTrailLength}
@@ -1506,96 +1523,72 @@ export function Inspector({
             onMutateWorld();
           }}
         />
-      </EnvironmentSection>
+      </Section>
     </div>
   );
 }
 
-function EnvironmentSection({
+/** 接続 1 本の設定: 名前・切断・数値・破断 */
+function LinkEditor({
   title,
-  accent,
+  link,
+  onMutate,
+  onCut,
   children,
 }: {
   title: string;
-  accent: string;
+  link: Breakable;
+  onMutate: () => void;
+  onCut: () => void;
   children: ReactNode;
 }) {
   return (
-    <section className="space-y-3 rounded-lg border border-white/10 bg-white/[0.03] p-3">
-      <h2 className={`font-semibold ${accent}`}>環境設定：{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  step,
-  min,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  step: number;
-  min?: number;
-  disabled?: boolean;
-  onChange: (val: number) => void;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[11px] text-slate-400">{label}</span>
-      <input
-        type="number"
-        step={step}
-        min={min}
-        disabled={disabled}
-        value={Number.isFinite(value) ? Number(value.toFixed(3)) : 0}
-        onChange={(e) => {
-          const parsed = Number(e.target.value);
-          if (Number.isFinite(parsed)) onChange(parsed);
-        }}
-        className="w-full rounded border border-white/15 bg-slate-900/90 px-2 py-1 text-right font-mono text-xs text-slate-200 outline-none focus:border-sky-400 disabled:opacity-40"
-      />
-    </label>
-  );
-}
-
-function SliderField({
-  label,
-  value,
-  min,
-  max,
-  step,
-  unit,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  onChange: (val: number) => void;
-}) {
-  return (
-    <label className="block space-y-1">
-      <div className="flex justify-between text-[11px]">
-        <span className="text-slate-400">{label}</span>
-        <span className="font-mono text-slate-200">
-          {value.toFixed(step >= 1 ? 0 : 2)} {unit}
-        </span>
+    <div className="subsection space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="font-bold">{title}</span>
+        <button type="button" onClick={onCut} className="danger-link">
+          切断
+        </button>
       </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-sky-400"
+      <div className="grid grid-cols-3 gap-2">{children}</div>
+      <BreakField link={link} onMutate={onMutate} />
+    </div>
+  );
+}
+
+/** 耐えられる力の設定と、いまかかっている力 */
+function BreakField({ link, onMutate }: { link: Breakable; onMutate: () => void }) {
+  return (
+    <div className="space-y-2">
+      <CheckField
+        label="強い力で壊れる"
+        checked={link.breakForce !== undefined}
+        onChange={(checked) => {
+          link.breakForce = checked ? 50 : undefined;
+          link.load = undefined;
+          onMutate();
+        }}
       />
-    </label>
+      {link.breakForce !== undefined && (
+        <div className="grid grid-cols-2 gap-x-3">
+          <NumberField
+            label="耐えられる力 (N)"
+            value={link.breakForce}
+            step={5}
+            min={0.1}
+            onChange={(v) => {
+              link.breakForce = Math.max(0.1, v);
+              onMutate();
+            }}
+          />
+          <div className="flex flex-col justify-end gap-1">
+            <span className="text-[11px] leading-tight text-ink-soft">いまの力</span>
+            <span className={`py-1 text-right ${loadRatio(link) > 0.8 ? 'text-signal' : ''}`}>
+              {(link.load ?? 0).toFixed(1)} N
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

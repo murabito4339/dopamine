@@ -626,7 +626,12 @@ export function resolveAllCollisions(world: WorldState): void {
     }
   }
 
-  // 3. 剛体 vs 剛体
+  // 3. 剛体 vs 剛体（かみ合う歯車と、衝突しない設定の回転軸でつないだ組は除く）
+  const skippedPairs = new Set<string>();
+  const skipPair = (a: string, b: string) => skippedPairs.add(`${a}|${b}`).add(`${b}|${a}`);
+  for (const g of world.gears) skipPair(g.bodyAId, g.bodyBId);
+  for (const h of world.hinges) if (h.noCollide && h.bodyBId) skipPair(h.bodyAId, h.bodyBId);
+
   for (let i = 0; i < bodies.length; i++) {
     for (let j = i + 1; j < bodies.length; j++) {
       const ba = bodyActors[i];
@@ -635,6 +640,7 @@ export function resolveAllCollisions(world: WorldState): void {
 
       const bodyA = bodies[i];
       const bodyB = bodies[j];
+      if (skippedPairs.size > 0 && skippedPairs.has(`${bodyA.id}|${bodyB.id}`)) continue;
       const restitution = Math.max(bodyA.restitution, bodyB.restitution);
       const friction = Math.sqrt(bodyA.friction * bodyB.friction);
 

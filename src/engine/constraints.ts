@@ -1,6 +1,6 @@
 import { refreshAnchor, type Anchor, type EntityIndex } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
-import type { RigidBody, WorldState } from './types';
+import type { Breakable, RigidBody, Slider, WorldState } from './types';
 
 /**
  * 接続点どうしの位置拘束 C(q) = 0（または C(q) <= 0）。
@@ -18,6 +18,10 @@ export interface PointConstraint {
    */
   evaluate(anchors: Anchor[], grad: Float64Array): number;
   grad: Float64Array;
+  /** 力がかかりすぎると壊れる接続。破断の判定に使う */
+  link?: Breakable;
+  /** このフレームで加えた補正量 λ の合計（拘束力の大きさを求めるために使う） */
+  lambdaSum: number;
   /** 接続点ごとの質量の逆数と慣性モーメントの逆数（動かない要素は 0） */
   invMass: number[];
   invInertia: number[];
@@ -31,9 +35,12 @@ export interface PointConstraint {
 function createConstraint(
   anchors: Anchor[],
   unilateral: boolean,
-  evaluate: PointConstraint['evaluate']
+  evaluate: PointConstraint['evaluate'],
+  link?: Breakable
 ): PointConstraint {
   return {
+    link,
+    lambdaSum: 0,
     anchors,
     unilateral,
     evaluate,
@@ -71,6 +78,29 @@ function distanceMinus(length: number): PointConstraint['evaluate'] {
   };
 }
 
+/** 直線からのずれ n・(A - O) */
+function lineOffset(slider: Slider): PointConstraint['evaluate'] {
+  const nx = -Math.sin(slider.angle);
+  const ny = Math.cos(slider.angle);
+  return ([a], grad) => {
+    grad[0] = nx;
+    grad[1] = ny;
+    return nx * (a.x - slider.x) + ny * (a.y - slider.y);
+  };
+}
+
+/** 可動範囲の端を超えた長さ。side は +1 が上端、-1 が下端 */
+function lineOvershoot(slider: Slider, side: 1 | -1): PointConstraint['evaluate'] {
+  const ux = side * Math.cos(slider.angle);
+  const uy = side * Math.sin(slider.angle);
+  const end = side === 1 ? slider.maxOffset : -slider.minOffset;
+  return ([a], grad) => {
+    grad[0] = ux;
+    grad[1] = uy;
+    return ux * (a.x - slider.x) + uy * (a.y - slider.y) - end;
+  };
+}
+
 /** |PA| + |PB| - L（接続点は A, B, P の順） */
 function pulleyLengthMinus(length: number): PointConstraint['evaluate'] {
   return ([a, b, p], grad) => {
@@ -91,7 +121,7 @@ function pulleyLengthMinus(length: number): PointConstraint['evaluate'] {
   };
 }
 
-/** ワールドにある棒・紐・滑車を拘束に変換する */
+/** ワールドにある棒・紐・滑車・スライダーを拘束に変換する */
 export function buildPointConstraints(
   world: WorldState,
   entities: EntityIndex
@@ -101,12 +131,12 @@ export function buildPointConstraints(
   for (const rod of world.rods) {
     const a = entities.anchor(rod.aId, rod.aLocal);
     const b = entities.anchor(rod.bId, rod.bLocal);
-    if (a && b) out.push(createConstraint([a, b], false, distanceMinus(rod.length)));
+    if (a && b) out.push(createConstraint([a, b], false, distanceMinus(rod.length), rod));
   }
   for (const rope of world.ropes) {
     const a = entities.anchor(rope.aId, rope.aLocal);
     const b = entities.anchor(rope.bId, rope.bLocal);
-    if (a && b) out.push(createConstraint([a, b], true, distanceMinus(rope.length)));
+    if (a && b) out.push(createConstraint([a, b], true, distanceMinus(rope.length), rope));
   }
   for (const pl of world.pulleys) {
     const a = entities.anchor(pl.aId, pl.aLocal);
@@ -114,6 +144,16 @@ export function buildPointConstraints(
     const p = entities.anchor(pl.pulleyId, pl.pulleyLocal);
     if (a && b && p) {
       out.push(createConstraint([a, b, p], true, pulleyLengthMinus(pl.length)));
+    }
+  }
+
+  for (const slider of world.sliders) {
+    const a = entities.anchor(slider.targetId, slider.targetLocal);
+    if (!a) continue;
+    out.push(createConstraint([a], false, lineOffset(slider)));
+    if (slider.limitEnabled) {
+      out.push(createConstraint([a], true, lineOvershoot(slider, 1)));
+      out.push(createConstraint([a], true, lineOvershoot(slider, -1)));
     }
   }
 
@@ -148,6 +188,7 @@ export function solvePointConstraint(c: PointConstraint): void {
   if (denom < 1e-12) return;
 
   const lambda = -value / denom;
+  c.lambdaSum += lambda;
   for (let i = 0; i < anchors.length; i++) {
     if (invMass[i] === 0) continue;
     const { target, rx, ry } = anchors[i];

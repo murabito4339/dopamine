@@ -1,31 +1,41 @@
+import { loadRatio } from '../engine/breakage';
 import { getParticlePhysicalRadius } from '../engine/collision';
-import { getWorldVertices } from '../engine/rigidBodyUtils';
 import { getEffectiveThrusterForce } from '../engine/forces';
 import { EntityIndex } from '../engine/links';
-import type { CurveMode, Particle, RigidBody, TrailPoint, Vec2, WorldState } from '../engine/types';
+import { INKS } from '../engine/palette';
+import { getWorldVertices } from '../engine/rigidBodyUtils';
+import type {
+  Breakable,
+  CurveMode,
+  Particle,
+  RigidBody,
+  TrailPoint,
+  Vec2,
+  WorldState,
+} from '../engine/types';
+import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
+import {
+  getGearOutline,
+  getGearShape,
+  getSliderRail,
+  getToothedDiscs,
+  type ToothedDisc,
+} from './mechanisms';
+import {
+  drawArrow,
+  drawSurfaceHatch,
+  hatchShape,
+  INK,
+  INK_SOFT,
+  LABEL_FONT,
+  mixColors,
+  PAPER,
+  SIGNAL,
+  strokePath,
+} from './sketch';
 
-export interface Camera {
-  x: number;
-  y: number;
-  pixelsPerMeter: number;
-  /** ワールドを原点まわりに回して描く角度 (rad)。回転系を慣性系から見るときに使う */
-  rotation?: number;
-}
-
-export const CHARGE_COLORS = { positive: '#f87171', negative: '#60a5fa' };
-
-/** 「慣性系から見る」が有効な回転系では、座標系の回転角だけ視点を回す */
-export function getViewRotation(world: WorldState): number {
-  const { frame } = world.settings;
-  return frame.kind === 'rotating' && frame.viewFromInertial ? (world.frameAngle ?? 0) : 0;
-}
-
-function rotate(x: number, y: number, angle: number): Vec2 {
-  if (angle === 0) return { x, y };
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  return { x: x * cos - y * sin, y: x * sin + y * cos };
-}
+export { getViewRotation, screenToWorld, worldToScreen, type Camera } from './camera';
+export { getGearShape, getSliderRail } from './mechanisms';
 
 export interface RenderOptions {
   showGrid: boolean;
@@ -40,6 +50,8 @@ export interface RenderOptions {
   selectedPulleyId?: string | null;
   selectedTorsionId?: string | null;
   selectedHingeId?: string | null;
+  selectedSliderId?: string | null;
+  selectedGearId?: string | null;
   selectedThrusterId?: string | null;
   hoveredParticleId: string | null;
   hoveredBodyId: string | null;
@@ -58,75 +70,77 @@ export interface RenderOptions {
     | 'pulley'
     | 'torsion'
     | 'hinge'
+    | 'joint'
     | 'thruster'
     | null;
 }
 
-export function worldToScreen(
-  wx: number,
-  wy: number,
-  cam: Camera,
-  width: number,
-  height: number
-): Vec2 {
-  const v = rotate(wx, wy, cam.rotation ?? 0);
-  return {
-    x: width / 2 + (v.x - cam.x) * cam.pixelsPerMeter,
-    y: height / 2 - (v.y - cam.y) * cam.pixelsPerMeter,
-  };
-}
+/** 速度の矢印。黒い棒や紐と見分けられる色にする */
+const VELOCITY_COLOR = INKS.green;
 
-export function screenToWorld(
-  sx: number,
-  sy: number,
-  cam: Camera,
-  width: number,
-  height: number
-): Vec2 {
-  return rotate(
-    cam.x + (sx - width / 2) / cam.pixelsPerMeter,
-    cam.y - (sy - height / 2) / cam.pixelsPerMeter,
-    -(cam.rotation ?? 0)
-  );
-}
+/** 方眼の線の色: 細かい目・5 目ごと・太い目・座標軸 */
+const GRID_COLORS = { minor: '#e6f0f0', middle: '#d3e4e4', major: '#b3d0d0', axis: '#6fa3a3' };
 
+/** 方眼紙のような 3 段階の目と、左と下の目盛り (m) */
 function drawGrid(
   ctx: CanvasRenderingContext2D,
   worldCam: Camera,
   width: number,
   height: number
 ): void {
-  // 格子は画面に固定した座標系（視点が慣性系なら慣性系）のもの
+  // 方眼は画面に固定した座標系（視点が慣性系なら慣性系）のもの
   const cam = { ...worldCam, rotation: 0 };
-  const stepMeters = cam.pixelsPerMeter >= 180 ? 0.5 : cam.pixelsPerMeter >= 65 ? 1 : 2;
+  const ppm = cam.pixelsPerMeter;
+  const major = ppm >= 320 ? 0.5 : ppm >= 60 ? 1 : ppm >= 30 ? 2 : 5;
+  const minor = major / 10;
   const topLeft = screenToWorld(0, 0, cam, width, height);
   const bottomRight = screenToWorld(width, height, cam, width, height);
 
-  const minX = Math.floor(topLeft.x / stepMeters) * stepMeters;
-  const maxX = Math.ceil(bottomRight.x / stepMeters) * stepMeters;
-  const minY = Math.floor(bottomRight.y / stepMeters) * stepMeters;
-  const maxY = Math.ceil(topLeft.y / stepMeters) * stepMeters;
+  const lines = { minor: new Path2D(), middle: new Path2D(), major: new Path2D(), axis: new Path2D() };
+  const levelOf = (i: number) =>
+    i === 0 ? 'axis' : i % 10 === 0 ? 'major' : i % 5 === 0 ? 'middle' : 'minor';
+  const xLabels: { at: number; value: number }[] = [];
+  const yLabels: { at: number; value: number }[] = [];
 
+  for (let i = Math.ceil(topLeft.x / minor); i * minor <= bottomRight.x; i++) {
+    const at = Math.round(worldToScreen(i * minor, 0, cam, width, height).x) + 0.5;
+    lines[levelOf(i)].moveTo(at, 0);
+    lines[levelOf(i)].lineTo(at, height);
+    if (i % 10 === 0) xLabels.push({ at, value: i * minor });
+  }
+  for (let i = Math.ceil(bottomRight.y / minor); i * minor <= topLeft.y; i++) {
+    const at = Math.round(worldToScreen(0, i * minor, cam, width, height).y) + 0.5;
+    lines[levelOf(i)].moveTo(0, at);
+    lines[levelOf(i)].lineTo(width, at);
+    if (i % 10 === 0) yLabels.push({ at, value: i * minor });
+  }
+
+  ctx.save();
   ctx.lineWidth = 1;
-  for (let x = minX; x <= maxX + 1e-6; x += stepMeters) {
-    const s = worldToScreen(x, 0, cam, width, height);
-    const isOrigin = Math.abs(x) < 1e-6;
-    ctx.strokeStyle = isOrigin ? 'rgba(56, 189, 248, 0.25)' : 'rgba(255, 255, 255, 0.05)';
-    ctx.beginPath();
-    ctx.moveTo(s.x, 0);
-    ctx.lineTo(s.x, height);
-    ctx.stroke();
+  for (const level of ['minor', 'middle', 'major', 'axis'] as const) {
+    ctx.strokeStyle = GRID_COLORS[level];
+    ctx.stroke(lines[level]);
   }
 
-  for (let y = minY; y <= maxY + 1e-6; y += stepMeters) {
-    const s = worldToScreen(0, y, cam, width, height);
-    const isOrigin = Math.abs(y) < 1e-6;
-    ctx.strokeStyle = isOrigin ? 'rgba(56, 189, 248, 0.25)' : 'rgba(255, 255, 255, 0.05)';
-    ctx.beginPath();
-    ctx.moveTo(0, s.y);
-    ctx.lineTo(width, s.y);
-    ctx.stroke();
+  const format = (v: number) =>
+    (major < 1 ? v.toFixed(1) : String(Math.round(v))).replace('-', '−');
+  ctx.font = LABEL_FONT;
+  ctx.fillStyle = INK_SOFT;
+  ctx.strokeStyle = PAPER;
+  ctx.lineWidth = 3;
+  ctx.textAlign = 'left';
+  const label = (text: string, x: number, y: number) => {
+    ctx.strokeText(text, x, y);
+    ctx.fillText(text, x, y);
+  };
+  ctx.textBaseline = 'bottom';
+  for (const { at, value } of xLabels) {
+    if (at > 30) label(`${format(value)}${value === 0 ? ' m' : ''}`, at + 3, height - 3);
   }
+  for (const { at, value } of yLabels) {
+    if (at < height - 24) label(format(value), 4, at - 2);
+  }
+  ctx.restore();
 }
 
 function drawTrail(
@@ -138,31 +152,32 @@ function drawTrail(
   height: number
 ): void {
   if (trail.length < 2) return;
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
   // 慣性系から見るときは、各点を記録した時点の回転角で戻す
   const isRotated = (cam.rotation ?? 0) !== 0;
   const toScreen = (pt: TrailPoint) =>
     worldToScreen(pt.x, pt.y, isRotated ? { ...cam, rotation: pt.a ?? 0 } : cam, width, height);
 
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
   const n = trail.length;
+  let prev = toScreen(trail[0]);
   for (let i = 1; i < n; i++) {
-    const t = i / n;
-    const p0 = toScreen(trail[i - 1]);
-    const p1 = toScreen(trail[i]);
-
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = t * 0.55;
-    ctx.lineWidth = 1.2 + t * 2.2;
+    const next = toScreen(trail[i]);
+    ctx.globalAlpha = 0.08 + 0.72 * (i / n);
     ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
+    ctx.moveTo(prev.x, prev.y);
+    ctx.lineTo(next.x, next.y);
     ctx.stroke();
+    prev = next;
   }
   ctx.restore();
+}
+
+/** 接続の線の色と太さ。壊れる設定なら、限界に近いほど赤く太くする */
+function linkStyle(link: Breakable, color: string, lineWidth: number) {
+  const ratio = loadRatio(link);
+  return { color: ratio > 0 ? mixColors(color, SIGNAL, ratio) : color, width: lineWidth + 1.5 * ratio };
 }
 
 function drawSpringLine(
@@ -170,7 +185,8 @@ function drawSpringLine(
   ax: number,
   ay: number,
   bx: number,
-  by: number
+  by: number,
+  style: { color: string; width: number }
 ): void {
   const dx = bx - ax;
   const dy = by - ay;
@@ -188,8 +204,9 @@ function drawSpringLine(
   const bodyLen = dist - 2 * lead;
 
   ctx.save();
-  ctx.strokeStyle = '#94a3b8';
-  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = style.color;
+  ctx.lineWidth = style.width;
+  ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(ax, ay);
   ctx.lineTo(ax + ux * lead, ay + uy * lead);
@@ -217,13 +234,12 @@ function drawSaggingRope(
   worldDist: number,
   maxLength: number,
   pixelsPerMeter: number,
-  color: string,
-  highlight: boolean
+  style: { color: string; width: number }
 ): void {
   const slack = Math.max(0, maxLength - worldDist);
   ctx.save();
-  ctx.strokeStyle = highlight ? '#ffffff' : color;
-  ctx.lineWidth = highlight ? 3.2 : 2.2;
+  ctx.strokeStyle = style.color;
+  ctx.lineWidth = style.width;
   ctx.beginPath();
   ctx.moveTo(sx1, sy1);
 
@@ -241,7 +257,7 @@ function drawSaggingRope(
 
 /** 剛体の電荷を示す丸い印 */
 function drawChargeBadge(ctx: CanvasRenderingContext2D, x: number, y: number, charge: number): void {
-  ctx.fillStyle = charge > 0 ? CHARGE_COLORS.positive : CHARGE_COLORS.negative;
+  ctx.fillStyle = charge > 0 ? INKS.positive : INKS.negative;
   ctx.beginPath();
   ctx.arc(x, y, 7, 0, Math.PI * 2);
   ctx.fill();
@@ -257,7 +273,7 @@ function drawChargeSign(
   charge: number
 ): void {
   const arm = r * 0.55;
-  ctx.strokeStyle = '#0f172a';
+  ctx.strokeStyle = PAPER;
   ctx.lineWidth = Math.max(1.6, r * 0.2);
   ctx.beginPath();
   ctx.moveTo(x - arm, y);
@@ -270,6 +286,7 @@ function drawChargeSign(
 }
 
 const FIELD_SPACING_PX = 92;
+const FIELD_COLORS = { electric: '#8f5d00', magnetic: INKS.purple, frame: '#0f766e' };
 
 /** 一様な電場（矢印）・磁場（⊙⊗）・回転軸と、その値の一覧 */
 function drawFields(
@@ -289,19 +306,19 @@ function drawFields(
     const len = Math.min(44, 16 + strength * 3.5);
     const ux = (e.x / strength) * len;
     const uy = (-e.y / strength) * len;
-    ctx.globalAlpha = 0.32;
+    ctx.globalAlpha = 0.45;
     for (let x = FIELD_SPACING_PX / 2; x < width; x += FIELD_SPACING_PX) {
       for (let y = FIELD_SPACING_PX / 2; y < height; y += FIELD_SPACING_PX) {
-        drawArrow(ctx, x - ux / 2, y - uy / 2, x + ux / 2, y + uy / 2, '#fbbf24', 1.4);
+        drawArrow(ctx, x - ux / 2, y - uy / 2, x + ux / 2, y + uy / 2, FIELD_COLORS.electric, 1.3);
       }
     }
-    legend.push({ text: `電場 E = ${strength.toFixed(1)} V/m`, color: '#fbbf24' });
+    legend.push({ text: `電場 E = ${strength.toFixed(1)} V/m`, color: FIELD_COLORS.electric });
   }
 
   if (magneticField !== 0) {
     ctx.globalAlpha = Math.min(0.6, 0.25 + Math.abs(magneticField) * 0.06);
-    ctx.strokeStyle = '#c084fc';
-    ctx.fillStyle = '#c084fc';
+    ctx.strokeStyle = FIELD_COLORS.magnetic;
+    ctx.fillStyle = FIELD_COLORS.magnetic;
     ctx.lineWidth = 1.3;
     for (let x = 0; x < width + FIELD_SPACING_PX; x += FIELD_SPACING_PX) {
       for (let y = 0; y < height + FIELD_SPACING_PX; y += FIELD_SPACING_PX) {
@@ -323,7 +340,7 @@ function drawFields(
     }
     legend.push({
       text: `磁場 B = ${Math.abs(magneticField).toFixed(1)} T ${magneticField > 0 ? '⊙ 手前向き' : '⊗ 奥向き'}`,
-      color: '#c084fc',
+      color: FIELD_COLORS.magnetic,
     });
   }
 
@@ -331,8 +348,8 @@ function drawFields(
     const o = worldToScreen(0, 0, cam, width, height);
     const ccw = frame.omega >= 0;
     ctx.globalAlpha = 0.85;
-    ctx.strokeStyle = '#34d399';
-    ctx.fillStyle = '#34d399';
+    ctx.strokeStyle = FIELD_COLORS.frame;
+    ctx.fillStyle = FIELD_COLORS.frame;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.arc(o.x, o.y, 2.5, 0, Math.PI * 2);
@@ -352,25 +369,25 @@ function drawFields(
     ctx.fill();
     legend.push({
       text: `回転系 Ω = ${frame.omega.toFixed(2)} rad/s${frame.viewFromInertial ? '（慣性系から見た姿）' : ''}`,
-      color: '#34d399',
+      color: FIELD_COLORS.frame,
     });
   } else if (frame.kind === 'accelerating') {
     legend.push({
       text: `加速系 A = (${frame.accelX.toFixed(1)}, ${frame.accelY.toFixed(1)}) m/s²`,
-      color: '#34d399',
+      color: FIELD_COLORS.frame,
     });
   }
 
   ctx.globalAlpha = 1;
-  ctx.font = '11px ui-sans-serif, system-ui, sans-serif';
+  ctx.font = '11.5px "B612", "BIZ UDPGothic", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   legend.forEach(({ text, color }, i) => {
     const y = 20 + i * 20;
-    ctx.fillStyle = 'rgba(8, 9, 13, 0.8)';
-    ctx.fillRect(8, y - 9, ctx.measureText(text).width + 12, 18);
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(28, y - 9, ctx.measureText(text).width + 12, 18);
     ctx.fillStyle = color;
-    ctx.fillText(text, 14, y);
+    ctx.fillText(text, 34, y);
   });
   ctx.restore();
 }
@@ -383,67 +400,84 @@ function drawRigidBody(
   height: number,
   isSelected: boolean,
   isHovered: boolean,
-  showLabels: boolean
+  showLabels: boolean,
+  gear: ToothedDisc | undefined
 ): void {
   const center = worldToScreen(body.x, body.y, cam, width, height);
+  const isStatic = body.motionType === 'static';
+  const outline = isSelected ? INK : isStatic ? INK_SOFT : body.color;
 
   ctx.save();
-  if (body.motionType === 'kinematic') {
-    ctx.setLineDash([6, 4]);
-  }
-
-  ctx.fillStyle = body.color;
-  ctx.strokeStyle = isSelected ? '#ffffff' : isHovered ? '#bae6fd' : body.color;
-  ctx.lineWidth = isSelected ? 2.8 : isHovered ? 2.2 : 1.8;
-
-  if (body.shape.kind === 'circle') {
-    const rPx = body.shape.radius * cam.pixelsPerMeter;
-    ctx.beginPath();
-    ctx.arc(center.x, center.y, rPx, 0, Math.PI * 2);
-    ctx.globalAlpha = body.motionType === 'static' ? 0.25 : 0.28;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.stroke();
-
-    const rimAngle = body.angle + (cam.rotation ?? 0);
-    const rimX = center.x + Math.cos(rimAngle) * rPx;
-    const rimY = center.y - Math.sin(rimAngle) * rPx;
-    ctx.beginPath();
-    ctx.moveTo(center.x, center.y);
-    ctx.lineTo(rimX, rimY);
-    ctx.stroke();
+  ctx.lineJoin = 'round';
+  const shape = new Path2D();
+  let bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  if (body.shape.kind === 'circle' && !gear) {
+    const r = body.shape.radius * cam.pixelsPerMeter;
+    shape.arc(center.x, center.y, r, 0, Math.PI * 2);
+    bounds = { minX: center.x - r, minY: center.y - r, maxX: center.x + r, maxY: center.y + r };
   } else {
-    const verts = getWorldVertices(body);
-    if (verts.length >= 3) {
-      ctx.beginPath();
-      verts.forEach((v, idx) => {
-        const sv = worldToScreen(v.x, v.y, cam, width, height);
-        if (idx === 0) ctx.moveTo(sv.x, sv.y);
-        else ctx.lineTo(sv.x, sv.y);
-      });
-      ctx.closePath();
-      ctx.globalAlpha = body.motionType === 'static' ? 0.24 : 0.26;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.stroke();
-    }
+    const outlinePoints = gear ? getGearOutline(body, gear) : getWorldVertices(body);
+    const verts = outlinePoints.map((v) => worldToScreen(v.x, v.y, cam, width, height));
+    verts.forEach((v, i) => (i === 0 ? shape.moveTo(v.x, v.y) : shape.lineTo(v.x, v.y)));
+    shape.closePath();
+    const xs = verts.map((v) => v.x);
+    const ys = verts.map((v) => v.y);
+    bounds = {
+      minX: Math.min(...xs),
+      minY: Math.min(...ys),
+      maxX: Math.max(...xs),
+      maxY: Math.max(...ys),
+    };
   }
 
+  // 塗り: 動かないものは斜線、動くものは薄い色
+  ctx.fillStyle = PAPER;
+  ctx.globalAlpha = isStatic ? 1 : 0.8;
+  ctx.fill(shape);
+  if (isStatic) {
+    ctx.globalAlpha = 0.45;
+    hatchShape(ctx, shape, bounds, body.color);
+  } else {
+    ctx.fillStyle = body.color;
+    ctx.globalAlpha = 0.2;
+    ctx.fill(shape);
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = isSelected ? 3 : isHovered ? 2.4 : 1.6;
+  if (body.motionType === 'kinematic') ctx.setLineDash([7, 4]);
+  ctx.stroke(shape);
   ctx.setLineDash([]);
 
+  if (body.shape.kind === 'circle') {
+    const angle = body.angle + (cam.rotation ?? 0);
+    const r = body.shape.radius * cam.pixelsPerMeter * (gear ? 0.86 : 1);
+    strokePath(
+      ctx,
+      [center, { x: center.x + Math.cos(angle) * r, y: center.y - Math.sin(angle) * r }],
+      outline,
+      1.6
+    );
+  }
+
   if (body.motionType === 'kinematic') {
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = INK;
     ctx.beginPath();
-    ctx.arc(center.x, center.y, 4, 0, Math.PI * 2);
+    ctx.arc(center.x, center.y, 3, 0, Math.PI * 2);
     ctx.fill();
   }
 
   if (showLabels) {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '11px ui-monospace, monospace';
+    ctx.fillStyle = INK;
+    ctx.font = LABEL_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`B${body.label}`, center.x, center.y - 10);
+    ctx.strokeStyle = PAPER;
+    ctx.lineWidth = 3;
+    const text = `B${body.label}`;
+    if (isStatic) ctx.strokeText(text, center.x, center.y - 10);
+    ctx.fillText(text, center.x, center.y - 10);
   }
 
   if (body.charge) drawChargeBadge(ctx, center.x, center.y + 7, body.charge);
@@ -451,37 +485,38 @@ function drawRigidBody(
   ctx.restore();
 }
 
-function drawArrow(
+/** スライダーの溝: 2 本の線と、可動範囲の端の止め */
+function drawSliderRail(
   ctx: CanvasRenderingContext2D,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  color: string,
-  lineWidth = 2
+  from: Vec2,
+  to: Vec2,
+  hasStops: boolean,
+  isSelected: boolean
 ): void {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len = Math.hypot(dx, dy);
-  if (len < 3) return;
-  const angle = Math.atan2(dy, dx);
-  const head = Math.min(10, len * 0.45);
-
+  const len = Math.hypot(to.x - from.x, to.y - from.y);
+  if (len < 1) return;
+  const nx = (-(to.y - from.y) / len) * 3.5;
+  const ny = ((to.x - from.x) / len) * 3.5;
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = lineWidth;
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
-  ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
-  ctx.closePath();
-  ctx.fill();
+  const lineWidth = isSelected ? 2.2 : 1.1;
+  for (const side of [-1, 1]) {
+    strokePath(
+      ctx,
+      [from, to].map((p) => ({ x: p.x + side * nx, y: p.y + side * ny })),
+      INK,
+      lineWidth
+    );
+  }
+  if (hasStops) {
+    for (const p of [from, to]) {
+      strokePath(
+        ctx,
+        [-2.2, 2.2].map((k) => ({ x: p.x + k * nx, y: p.y + k * ny })),
+        INK,
+        lineWidth + 1.2
+      );
+    }
+  }
   ctx.restore();
 }
 
@@ -493,7 +528,7 @@ export function drawWorld(
   height: number,
   options: RenderOptions
 ): void {
-  ctx.fillStyle = '#08090d';
+  ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, width, height);
 
   if (options.showGrid) {
@@ -519,7 +554,7 @@ export function drawWorld(
 
   const entities = new EntityIndex(world);
 
-  // 1. 軌跡（加算合成グロー）
+  // 1. 軌跡
   if (options.showTrails) {
     for (const p of world.particles) {
       drawTrail(ctx, p.trail, p.color, cam, width, height);
@@ -531,17 +566,14 @@ export function drawWorld(
 
   // 2. 直線壁
   for (const w of world.walls) {
-    const s1 = worldToScreen(w.x1, w.y1, cam, width, height);
-    const s2 = worldToScreen(w.x2, w.y2, cam, width, height);
+    const ends = [
+      worldToScreen(w.x1, w.y1, cam, width, height),
+      worldToScreen(w.x2, w.y2, cam, width, height),
+    ];
     const selected = w.id === options.selectedWallId;
     ctx.save();
-    ctx.strokeStyle = selected ? '#ffffff' : w.color;
-    ctx.lineWidth = selected ? 5 : 3.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(s1.x, s1.y);
-    ctx.lineTo(s2.x, s2.y);
-    ctx.stroke();
+    drawSurfaceHatch(ctx, ends, w.color, width / 2);
+    strokePath(ctx, ends, selected ? INK : w.color, selected ? 4 : 2.2);
     ctx.restore();
   }
 
@@ -549,7 +581,7 @@ export function drawWorld(
   for (const c of world.curves) {
     if (c.points.length < 2) continue;
     const selected = c.id === options.selectedCurveId;
-    const strokeColor = selected ? '#ffffff' : c.color;
+    const strokeColor = selected ? INK : c.color;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -594,16 +626,36 @@ export function drawWorld(
         ctx.fill();
       }
     } else {
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = selected ? 4.5 : 3;
-      buildPath();
-      ctx.stroke();
+      const points = c.points.map((p) => worldToScreen(p.x, p.y, cam, width, height));
+      drawSurfaceHatch(ctx, points, c.color, width / 2);
+      strokePath(ctx, points, strokeColor, selected ? 4 : 2.2);
     }
 
     ctx.restore();
   }
 
-  // 4. 剛体
+  // 4. スライダーの溝・ベルト・剛体（歯車）
+  for (const sl of world.sliders) {
+    const rail = getSliderRail(sl, entities);
+    if (!rail) continue;
+    const [from, to] = rail.map((p) => worldToScreen(p.x, p.y, cam, width, height));
+    drawSliderRail(ctx, from, to, sl.limitEnabled, sl.id === options.selectedSliderId);
+  }
+  const gearShapes = world.gears.map((g) => ({
+    kind: g.kind,
+    shape: getGearShape(g, entities),
+    selected: g.id === options.selectedGearId,
+  }));
+  for (const { kind, shape, selected } of gearShapes) {
+    // 離れた歯車は、組になっていることだけを破線で示す
+    if (kind === 'mesh') ctx.setLineDash([3, 5]);
+    for (const line of shape?.lines ?? []) {
+      const ends = line.map((p) => worldToScreen(p.x, p.y, cam, width, height));
+      strokePath(ctx, ends, INK, (selected ? 3.4 : 1.8) * (kind === 'mesh' ? 0.6 : 1));
+    }
+    ctx.setLineDash([]);
+  }
+  const toothedDiscs = getToothedDiscs(world);
   for (const b of world.bodies) {
     drawRigidBody(
       ctx,
@@ -613,8 +665,28 @@ export function drawWorld(
       height,
       b.id === options.selectedBodyId,
       b.id === options.hoveredBodyId,
-      options.showLabels
+      options.showLabels,
+      toothedDiscs.get(b.id)
     );
+  }
+  for (const sl of world.sliders) {
+    // 溝に乗っている点
+    const anchor = entities.anchor(sl.targetId, sl.targetLocal);
+    if (!anchor) continue;
+    const p = worldToScreen(anchor.x, anchor.y, cam, width, height);
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const { shape, selected } of gearShapes) {
+    if (!shape?.contact || !selected) continue;
+    const c = worldToScreen(shape.contact.x, shape.contact.y, cam, width, height);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 11, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   // 5. バネ
@@ -624,7 +696,7 @@ export function drawWorld(
     if (!a || !b) continue;
     const sa = worldToScreen(a.x, a.y, cam, width, height);
     const sb = worldToScreen(b.x, b.y, cam, width, height);
-    drawSpringLine(ctx, sa.x, sa.y, sb.x, sb.y);
+    drawSpringLine(ctx, sa.x, sa.y, sb.x, sb.y, linkStyle(s, INK_SOFT, 1.4));
   }
 
   // 6. 剛体棒
@@ -635,13 +707,9 @@ export function drawWorld(
     const sa = worldToScreen(a.x, a.y, cam, width, height);
     const sb = worldToScreen(b.x, b.y, cam, width, height);
     ctx.save();
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 3;
+    const style = linkStyle(r, INK, 2.4);
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(sa.x, sa.y);
-    ctx.lineTo(sb.x, sb.y);
-    ctx.stroke();
+    strokePath(ctx, [sa, sb], style.color, style.width);
     ctx.restore();
   }
 
@@ -653,7 +721,17 @@ export function drawWorld(
     const sa = worldToScreen(a.x, a.y, cam, width, height);
     const sb = worldToScreen(b.x, b.y, cam, width, height);
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    drawSaggingRope(ctx, sa.x, sa.y, sb.x, sb.y, dist, rp.length, cam.pixelsPerMeter, '#fbbf24', false);
+    drawSaggingRope(
+      ctx,
+      sa.x,
+      sa.y,
+      sb.x,
+      sb.y,
+      dist,
+      rp.length,
+      cam.pixelsPerMeter,
+      linkStyle(rp, INKS.brown, 1.8)
+    );
   }
 
   // 8. 滑車
@@ -670,20 +748,16 @@ export function drawWorld(
     const dA = Math.hypot(a.x - p.x, a.y - p.y);
     const dB = Math.hypot(b.x - p.x, b.y - p.y);
     const isTaut = dA + dB >= pl.length - 0.015;
-    const ropeColor = isTaut ? '#fde047' : '#d97706';
 
     ctx.save();
-    ctx.strokeStyle = selected ? '#ffffff' : ropeColor;
-    ctx.lineWidth = selected ? 3.2 : 2.2;
-    ctx.beginPath();
-    ctx.moveTo(sa.x, sa.y);
-    ctx.lineTo(sp.x, sp.y);
-    ctx.lineTo(sb.x, sb.y);
-    ctx.stroke();
+    // たるんでいるときは破線
+    if (!isTaut) ctx.setLineDash([5, 4]);
+    strokePath(ctx, [sa, sp, sb], selected ? INK : INKS.brown, selected ? 3 : 1.8);
+    ctx.setLineDash([]);
 
-    ctx.strokeStyle = selected ? '#ffffff' : '#f59e0b';
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = INK;
+    ctx.fillStyle = PAPER;
+    ctx.lineWidth = selected ? 3 : 1.6;
     ctx.beginPath();
     ctx.arc(sp.x, sp.y, 13, 0, Math.PI * 2);
     ctx.fill();
@@ -701,11 +775,11 @@ export function drawWorld(
       if (!anchor) continue;
       const sp = worldToScreen(anchor.x, anchor.y, cam, width, height);
       ctx.save();
-      ctx.fillStyle = '#e2e8f0';
-      ctx.strokeStyle = '#0f172a';
+      ctx.fillStyle = PAPER;
+      ctx.strokeStyle = INK;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2);
+      ctx.arc(sp.x, sp.y, 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
@@ -730,9 +804,9 @@ export function drawWorld(
     while (diff < -Math.PI) diff += 2 * Math.PI;
 
     ctx.save();
-    ctx.strokeStyle = selected ? '#ffffff' : '#a78bfa';
-    ctx.fillStyle = 'rgba(167, 139, 250, 0.16)';
-    ctx.lineWidth = selected ? 3 : 2;
+    ctx.strokeStyle = selected ? INK : INKS.purple;
+    ctx.fillStyle = 'rgba(106, 76, 147, 0.12)';
+    ctx.lineWidth = selected ? 2.6 : 1.4;
     ctx.beginPath();
     ctx.moveTo(sc.x, sc.y);
     ctx.arc(sc.x, sc.y, 24, angA, angA + diff, diff < 0);
@@ -760,9 +834,9 @@ export function drawWorld(
     const selected = h.id === options.selectedHingeId;
 
     ctx.save();
-    if (h.springEnabled) {
-      ctx.strokeStyle = '#a78bfa';
-      ctx.lineWidth = 1.6;
+    if (h.springEnabled && h.springK > 0) {
+      ctx.strokeStyle = INKS.purple;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
       for (let t = 0; t <= 1; t += 0.05) {
         const ang = t * Math.PI * 3.5;
@@ -776,18 +850,53 @@ export function drawWorld(
     }
 
     if (h.motorEnabled) {
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
+      // 回す向きの矢印。上側はラベルのために空けておく
+      const turn = h.motorSpeed >= 0 ? -1 : 1;
+      const start = -Math.PI / 2 + turn * 1.14;
+      const end = start + turn * 4;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(sp.x, sp.y, 14, -Math.PI * 0.75, Math.PI * 0.55);
+      ctx.arc(sp.x, sp.y, 14, start, end, turn < 0);
       ctx.stroke();
+      const tip = { x: sp.x + 14 * Math.cos(end), y: sp.y + 14 * Math.sin(end) };
+      const heading = end + (turn * Math.PI) / 2;
+      drawArrow(
+        ctx,
+        tip.x - 4 * Math.cos(heading),
+        tip.y - 4 * Math.sin(heading),
+        tip.x + 5 * Math.cos(heading),
+        tip.y + 5 * Math.sin(heading),
+        INK,
+        1.4
+      );
     }
 
-    ctx.fillStyle = selected ? '#ffffff' : h.motorEnabled ? '#38bdf8' : '#e2e8f0';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
+    if (h.limitEnabled && selected) {
+      // 曲がる範囲。相手の剛体（なければ A 自身）の向きが、扇形の中を動く
+      const bB = h.bodyBId ? bodyMap.get(h.bodyBId) : null;
+      const zero = (bB ? bA.angle : 0) + h.restAngle + viewRotation;
+      const pointer = (bB ?? bA).angle + viewRotation;
+      ctx.fillStyle = 'rgba(20, 24, 27, 0.1)';
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y);
+      ctx.arc(sp.x, sp.y, 34, -(zero + (h.limitLower ?? 0)), -(zero + (h.limitUpper ?? 0)), true);
+      ctx.closePath();
+      ctx.fill();
+      strokePath(
+        ctx,
+        [sp, { x: sp.x + 34 * Math.cos(pointer), y: sp.y - 34 * Math.sin(pointer) }],
+        INK,
+        1.4
+      );
+    }
+
+    const ratio = loadRatio(h);
+    ctx.fillStyle = selected ? INK : ratio > 0 ? mixColors(PAPER, SIGNAL, ratio) : PAPER;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, selected ? 7.5 : 6, 0, Math.PI * 2);
+    ctx.arc(sp.x, sp.y, selected ? 6 : 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -832,21 +941,19 @@ export function drawWorld(
       const perpX = -exhaustScrY;
       const perpY = exhaustScrX;
 
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = th.mode === 'manual' ? 'rgba(56, 189, 248, 0.78)' : 'rgba(251, 146, 60, 0.8)';
+      ctx.fillStyle = 'rgba(208, 49, 30, 0.75)';
       ctx.beginPath();
       ctx.moveTo(sp.x + perpX * 6, sp.y + perpY * 6);
       ctx.lineTo(fx, fy);
       ctx.lineTo(sp.x - perpX * 6, sp.y - perpY * 6);
       ctx.closePath();
       ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
     }
 
     ctx.translate(sp.x, sp.y);
     ctx.rotate(-worldDirAngle);
-    ctx.fillStyle = selected ? '#ffffff' : '#fb923c';
-    ctx.strokeStyle = '#0f172a';
+    ctx.fillStyle = selected ? INK : PAPER;
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(8, 0);
@@ -870,20 +977,6 @@ export function drawWorld(
     const isConnectStart = p.id === options.connectStartId;
 
     ctx.save();
-    if (!p.isFixed) {
-      ctx.globalCompositeOperation = 'lighter';
-      const grad = ctx.createRadialGradient(sp.x, sp.y, 1, sp.x, sp.y, drawRadius * 2.1);
-      grad.addColorStop(0, p.color);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.globalAlpha = 0.35;
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, drawRadius * 2.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-    }
-
     ctx.fillStyle = p.color;
     ctx.beginPath();
     if (p.isFixed) {
@@ -895,22 +988,24 @@ export function drawWorld(
     if (p.charge) drawChargeSign(ctx, sp.x, sp.y, drawRadius, p.charge);
 
     if (isSelected || isHovered || isConnectStart) {
-      ctx.strokeStyle = isConnectStart ? '#fbbf24' : '#ffffff';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = INK;
+      ctx.globalAlpha = isSelected || isConnectStart ? 1 : 0.4;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, drawRadius + 4, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
 
     if (options.showVectors && !p.isFixed) {
       const vScale = 0.25 * cam.pixelsPerMeter;
       const v = toViewVelocity(p);
-      drawArrow(ctx, sp.x, sp.y, sp.x + v.x * vScale, sp.y - v.y * vScale, '#34d399', 1.8);
+      drawArrow(ctx, sp.x, sp.y, sp.x + v.x * vScale, sp.y - v.y * vScale, VELOCITY_COLOR, 1.6);
     }
 
     if (options.showLabels) {
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '11px ui-monospace, monospace';
+      ctx.fillStyle = INK;
+      ctx.font = LABEL_FONT;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
       ctx.fillText(`P${p.label}`, sp.x + drawRadius + 4, sp.y - 4);
@@ -925,7 +1020,7 @@ export function drawWorld(
       const sb = worldToScreen(b.x, b.y, cam, width, height);
       const vScale = 0.25 * cam.pixelsPerMeter;
       const v = toViewVelocity(b);
-      drawArrow(ctx, sb.x, sb.y, sb.x + v.x * vScale, sb.y - v.y * vScale, '#34d399', 2);
+      drawArrow(ctx, sb.x, sb.y, sb.x + v.x * vScale, sb.y - v.y * vScale, VELOCITY_COLOR, 1.6);
     }
   }
 
@@ -945,18 +1040,15 @@ export function drawWorld(
       const { previewStartWorld: from, previewEndWorld: to } = options;
       const s1 = worldToScreen(from.x, from.y, cam, width, height);
       const s2 = worldToScreen(to.x, to.y, cam, width, height);
-      ctx.strokeStyle =
-        options.previewType === 'spring'
-          ? '#38bdf8'
-          : options.previewType === 'rope'
-          ? '#fbbf24'
-          : '#e2e8f0';
+      ctx.strokeStyle = INK;
       ctx.beginPath();
       ctx.moveTo(s1.x, s1.y);
       ctx.lineTo(s2.x, s2.y);
       ctx.stroke();
     } else if (
-      (options.previewType === 'wall' || options.previewType === 'hinge') &&
+      (options.previewType === 'wall' ||
+        options.previewType === 'hinge' ||
+        options.previewType === 'joint') &&
       options.previewStartWorld &&
       options.previewEndWorld
     ) {
@@ -974,7 +1066,7 @@ export function drawWorld(
         width,
         height
       );
-      ctx.strokeStyle = options.previewType === 'hinge' ? '#38bdf8' : '#cbd5e1';
+      ctx.strokeStyle = INK;
       ctx.beginPath();
       ctx.moveTo(s1.x, s1.y);
       ctx.lineTo(s2.x, s2.y);
@@ -999,14 +1091,14 @@ export function drawWorld(
         height
       );
       ctx.setLineDash([]);
-      drawArrow(ctx, s1.x, s1.y, s2.x, s2.y, '#fb923c', 2.5);
+      drawArrow(ctx, s1.x, s1.y, s2.x, s2.y, SIGNAL, 2.5);
     } else if (
       (options.previewType === 'pulley' || options.previewType === 'torsion') &&
       options.previewChainPoints &&
       options.previewChainPoints.length > 0 &&
       options.previewEndWorld
     ) {
-      ctx.strokeStyle = options.previewType === 'pulley' ? '#fbbf24' : '#a78bfa';
+      ctx.strokeStyle = INK;
       ctx.beginPath();
       options.previewChainPoints.forEach((pt, idx) => {
         const sp = worldToScreen(pt.x, pt.y, cam, width, height);
@@ -1024,7 +1116,7 @@ export function drawWorld(
       ctx.stroke();
     } else if (options.previewType === 'curve' && options.previewCurvePoints.length >= 2) {
       const isRail = options.previewCurveMode === 'rail';
-      ctx.strokeStyle = isRail ? '#f472b6' : '#38bdf8';
+      ctx.strokeStyle = isRail ? INKS.magenta : INKS.blue;
       ctx.globalAlpha = 0.65;
       ctx.lineWidth = isRail ? 3.5 : 2.5;
       ctx.beginPath();

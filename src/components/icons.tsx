@@ -1,0 +1,140 @@
+import type { ReactNode } from 'react';
+import type { FrameKind } from '../engine/types';
+import type { ToolType } from './tools';
+
+/** 教科書の図の描き方にならった線画。24×24、線の色は文字色に従う */
+
+const dot = (x: number, y: number, r = 2) => (
+  <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />
+);
+
+const TOOL_ICONS: Record<ToolType, ReactNode> = {
+  select: <path d="M6 3.5 18.5 12l-5.6 1.2 3.2 6-2.5 1.3-3.2-6L6 18.4z" />,
+  delete: <path d="m4 15.5 9.5-9.5 6.5 6.5-7 7H8zM9 10.5l6.5 6.5M12 19.5h8.5" />,
+  particle: dot(12, 12, 5),
+  fixed: (
+    <>
+      <path d="m12 8.5-5 8.5h10zM4 17h16M5 21l3-4M10 21l3-4M15 21l3-4" />
+      <circle cx="12" cy="6.5" r="2" />
+    </>
+  ),
+  'body-circle': (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 12h8" />
+    </>
+  ),
+  'body-rect': <path d="M3.5 7h17v10h-17z" />,
+  'body-right-triangle': <path d="M4 18.5h16.5L4 6.5z" />,
+  'body-equilateral-triangle': <path d="m12 4.5 8.5 14.5h-17z" />,
+  spring: <path d="M1.5 12h3l1.5-4.5 3 9 3-9 3 9 3-9 1.5 4.5h3" />,
+  rod: (
+    <>
+      <path d="m5.5 17.5 13-11" strokeWidth="2.6" />
+      {dot(5, 18, 2.6)}
+      {dot(19, 6, 2.6)}
+    </>
+  ),
+  rope: (
+    <>
+      <path d="M4 6.5C5 20 19 20 20 6.5" />
+      {dot(4, 6, 2.2)}
+      {dot(20, 6, 2.2)}
+    </>
+  ),
+  pulley: (
+    <>
+      <circle cx="12" cy="8" r="5" />
+      <path d="M7 8v8M17 8v11" />
+      <path d="M5 16h4v3.5H5zM15 19h4v2.5h-4z" />
+      {dot(12, 8, 1.2)}
+    </>
+  ),
+  hinge: (
+    <>
+      <path d="M10.2 13.6 4 20M13.8 13.6 20 20M12 9.5V3" strokeWidth="2.4" />
+      <circle cx="12" cy="12" r="2.6" />
+    </>
+  ),
+  slider: (
+    <>
+      <path d="M2 9.5h5M17 9.5h5M2 14.5h5M17 14.5h5M7 7h10v10H7z" />
+    </>
+  ),
+  gear: (
+    <>
+      <path d="M12 3v2.6M12 18.4V21M3 12h2.6M18.4 12H21M5.6 5.6l1.9 1.9M16.5 16.5l1.9 1.9M18.4 5.6l-1.9 1.9M7.5 16.5l-1.9 1.9" strokeWidth="2.6" />
+      <circle cx="12" cy="12" r="6" />
+      <circle cx="12" cy="12" r="1.8" />
+    </>
+  ),
+  torsion: (
+    <path d="M12 12c1.6-1 2.6 1.4.6 2.2-2.6 1-4.6-2-2.8-4.4 2.4-3 7.6-1 7.4 3.4-.3 4.2-4.6 6.3-8.4 5M3 20.5l5.8-2.3M12 12l8.5-8" />
+  ),
+  thruster: (
+    <>
+      <path d="M12 3v9m-3.5-5.5L12 3l3.5 3.5M8 12h8l1.5 4h-11z" />
+      <path d="M9 18.5 8 21M12 18.5V22M15 18.5l1 2.5" />
+    </>
+  ),
+  wall: <path d="M2.5 9.5h19M4 15l4-5.5M9 15l4-5.5M14 15l4-5.5" />,
+  curve: <path d="M3 5c.5 7 4.5 13 9 13s8.5-6 9-13" />,
+  'charge-positive': (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      <path d="M8.5 12h7M12 8.5v7" />
+    </>
+  ),
+  'charge-negative': (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      <path d="M8.5 12h7" />
+    </>
+  ),
+  'charge-fixed-positive': <path d="M5 5h14v14H5zM8.5 12h7M12 8.5v7" />,
+  'charge-fixed-negative': <path d="M5 5h14v14H5zM8.5 12h7" />,
+  'electric-field': (
+    <path d="M3 6.5h17m-3-2.5 3 2.5L17 9M3 17.5h17M17 15l3 2.5-3 2.5" />
+  ),
+  'magnetic-field': (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      {dot(12, 12, 2.2)}
+    </>
+  ),
+};
+
+const FRAME_ICONS: Record<FrameKind, ReactNode> = {
+  inertial: <path d="M5 21V4M2.5 6.5 5 4l2.5 2.5M3 19h17m-2.5-2.5L20 19l-2.5 2.5" />,
+  rotating: (
+    <>
+      <path d="M12 12 6 5.5M12 12l6.5-6" />
+      <path d="M4.2 14.5a8.2 8.2 0 0 0 15.6 0M22 16.8l-2.2-2.6-3 1.6" />
+      {dot(12, 12, 1.8)}
+    </>
+  ),
+  accelerating: (
+    <path d="M4 19V8M1.8 10 4 8l2.2 2M2.5 17.5H13m-2-2 2 2-2 2M11 6h10m-3-3 3 3-3 3M14 11.5h4" />
+  ),
+};
+
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      width="24"
+      height="24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export const ToolIcon = ({ tool }: { tool: ToolType }) => <Icon>{TOOL_ICONS[tool]}</Icon>;
+export const FrameIcon = ({ kind }: { kind: FrameKind }) => <Icon>{FRAME_ICONS[kind]}</Icon>;

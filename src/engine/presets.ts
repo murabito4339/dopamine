@@ -1,4 +1,5 @@
 import { generateCurvePoints } from './curveUtils';
+import { INKS } from './palette';
 import { createFieldSettings } from './fieldSettings';
 import { GALLERY_PRESETS, type PresetCategory, type PresetMeta } from './presetGallery';
 import type { CurveSpec, Particle, Rod, WorldState } from './types';
@@ -28,7 +29,7 @@ function createNewtonsCradle(): { particles: Particle[]; rods: Rod[] } {
       vy: 0,
       mass: 1,
       isFixed: true,
-      color: '#64748b',
+      color: INKS.slate,
       radius: 5,
       trail: [],
     });
@@ -50,7 +51,7 @@ function createNewtonsCradle(): { particles: Particle[]; rods: Rod[] } {
       vy: 0,
       mass: 1,
       isFixed: false,
-      color: i === 0 ? '#38bdf8' : i === count - 1 ? '#f472b6' : '#cbd5e1',
+      color: i === 0 ? INKS.blue : i === count - 1 ? INKS.magenta : INKS.silver,
       radius: radiusPx,
       trail: [],
     });
@@ -161,30 +162,23 @@ const BASIC_PRESETS: PresetMeta[] = [
   },
 ];
 
-export const PRESET_CATEGORIES: PresetCategory[] = [
-  '剛体・積み木',
-  '振り子・カオス',
-  'ばね・波',
-  '宇宙・天体',
-  '曲線・放物運動',
-  '衝突・たくさんの玉',
-  '機械・からくり',
-  '電磁気学',
-  '座標系',
+/** プリセットの目次。左のツールと同じ分野分けにする */
+export const PRESET_FIELDS: { title: string; categories: PresetCategory[] }[] = [
+  {
+    title: '力学',
+    categories: [
+      '剛体・積み木',
+      '振り子・カオス',
+      'ばね・波',
+      '宇宙・天体',
+      '曲線・放物運動',
+      '衝突・たくさんの玉',
+      '機械・からくり',
+    ],
+  },
+  { title: '電磁気学', categories: ['電磁気学'] },
+  { title: '座標系', categories: ['座標系'] },
 ];
-
-/** プリセット一覧の見出し。左のツールと同じ分野名を付ける */
-export const PRESET_CATEGORY_LABELS: Record<PresetCategory, string> = {
-  '剛体・積み木': '力学 ｜ 剛体・積み木',
-  '振り子・カオス': '力学 ｜ 振り子・カオス',
-  'ばね・波': '力学 ｜ ばね・波',
-  '宇宙・天体': '力学 ｜ 宇宙・天体',
-  '曲線・放物運動': '力学 ｜ 曲線・放物運動',
-  '衝突・たくさんの玉': '力学 ｜ 衝突・たくさんの玉',
-  '機械・からくり': '力学 ｜ 機械・からくり',
-  電磁気学: '電磁気学 ｜ 荷電粒子',
-  座標系: '座標系 ｜ 回転系・加速系',
-};
 
 export const PRESETS: PresetMeta[] = [...BASIC_PRESETS, ...GALLERY_PRESETS];
 
@@ -263,6 +257,8 @@ const emptyLinks = {
   pulleys: [],
   torsionSprings: [],
   hinges: [],
+  sliders: [],
+  gears: [],
   thrusters: [],
 };
 
@@ -279,7 +275,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         vy: 0,
         mass: 1.0,
         isFixed: false,
-        color: '#38bdf8',
+        color: INKS.blue,
         radius: 11,
         trail: [],
       },
@@ -299,7 +295,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0,
         friction: 0,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -317,7 +313,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 2.5,
         restitution: 0,
         friction: 0,
-        color: '#f472b6',
+        color: INKS.magenta,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -343,7 +339,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         vy: 0,
         mass: 1.0,
         isFixed: false,
-        color: '#38bdf8',
+        color: INKS.blue,
         radius: 10,
         trail: [],
       },
@@ -356,7 +352,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         vy: 0,
         mass: 1.0,
         isFixed: false,
-        color: '#fbbf24',
+        color: INKS.ochre,
         radius: 10,
         trail: [],
       },
@@ -369,7 +365,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         vy: 0,
         mass: 1.0,
         isFixed: false,
-        color: '#f472b6',
+        color: INKS.magenta,
         radius: 10,
         trail: [],
       },
@@ -388,7 +384,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         points: isoPts,
         restitution: 0,
         friction: 0,
-        color: '#38bdf8',
+        color: INKS.blue,
       },
     ],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 180 },
@@ -406,7 +402,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         vy: 0,
         mass: 1.0,
         isFixed: false,
-        color: '#38bdf8',
+        color: INKS.blue,
         radius: 10,
         trail: [],
       },
@@ -419,7 +415,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         vy: 0,
         mass: 1.0,
         isFixed: false,
-        color: '#f472b6',
+        color: INKS.magenta,
         radius: 10,
         trail: [],
       },
@@ -438,7 +434,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         points: railSinePts,
         restitution: 0,
         friction: 0,
-        color: '#38bdf8',
+        color: INKS.blue,
       },
       {
         id: 'c_rail_arc',
@@ -447,7 +443,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         points: railArcPts,
         restitution: 0,
         friction: 0,
-        color: '#f472b6',
+        color: INKS.magenta,
       },
     ],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 200 },
@@ -471,7 +467,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.2,
         restitution: 0.3,
         friction: 0.1,
-        color: '#38bdf8',
+        color: INKS.blue,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -489,7 +485,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.5,
         restitution: 0.3,
         friction: 0.1,
-        color: '#fbbf24',
+        color: INKS.ochre,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -507,7 +503,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.4,
         restitution: 0.3,
         friction: 0.1,
-        color: '#f472b6',
+        color: INKS.magenta,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -517,6 +513,8 @@ const PRESET_STATES: Record<string, WorldState> = {
     ropes: [],
     pulleys: [],
     torsionSprings: [],
+    sliders: [],
+    gears: [],
     hinges: [
       {
         id: 'h_o1',
@@ -584,12 +582,12 @@ const PRESET_STATES: Record<string, WorldState> = {
   'atwood-pulley': {
     time: 0,
     particles: [
-      { id: 'p_top1', label: '1', x: -0.55, y: 1.45, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 7, trail: [] },
-      { id: 'p_top2', label: '2', x: 0.55, y: 1.45, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 7, trail: [] },
-      { id: 'p_left', label: '3', x: -0.95, y: 0.35, vx: 0, vy: 0, mass: 1.4, isFixed: false, color: '#38bdf8', radius: 11, trail: [] },
-      { id: 'p_mid', label: '4', x: 0.0, y: 0.65, vx: 0, vy: 0, mass: 0.4, isFixed: false, color: '#fbbf24', radius: 8, trail: [] },
-      { id: 'p_load', label: '5', x: 0.0, y: 0.05, vx: 0, vy: 0, mass: 2.2, isFixed: false, color: '#f472b6', radius: 13, trail: [] },
-      { id: 'p_right', label: '6', x: 0.95, y: 0.55, vx: 0, vy: 0, mass: 1.2, isFixed: false, color: '#34d399', radius: 10, trail: [] },
+      { id: 'p_top1', label: '1', x: -0.55, y: 1.45, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 7, trail: [] },
+      { id: 'p_top2', label: '2', x: 0.55, y: 1.45, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 7, trail: [] },
+      { id: 'p_left', label: '3', x: -0.95, y: 0.35, vx: 0, vy: 0, mass: 1.4, isFixed: false, color: INKS.blue, radius: 11, trail: [] },
+      { id: 'p_mid', label: '4', x: 0.0, y: 0.65, vx: 0, vy: 0, mass: 0.4, isFixed: false, color: INKS.ochre, radius: 8, trail: [] },
+      { id: 'p_load', label: '5', x: 0.0, y: 0.05, vx: 0, vy: 0, mass: 2.2, isFixed: false, color: INKS.magenta, radius: 13, trail: [] },
+      { id: 'p_right', label: '6', x: 0.95, y: 0.55, vx: 0, vy: 0, mass: 1.2, isFixed: false, color: INKS.green, radius: 10, trail: [] },
     ],
     bodies: [],
     springs: [],
@@ -601,6 +599,8 @@ const PRESET_STATES: Record<string, WorldState> = {
     ],
     torsionSprings: [],
     hinges: [],
+    sliders: [],
+    gears: [],
     thrusters: [],
     walls: [],
     curves: [],
@@ -610,9 +610,9 @@ const PRESET_STATES: Record<string, WorldState> = {
   'motor-pendulum': {
     time: 0,
     particles: [
-      { id: 'p_a', label: '1', x: -1.45, y: -0.05, vx: 0, vy: 0, mass: 1.0, isFixed: true, color: '#94a3b8', radius: 6, trail: [] },
-      { id: 'p_c', label: '2', x: -1.0, y: -0.75, vx: 0, vy: 0, mass: 1.0, isFixed: true, color: '#cbd5e1', radius: 7, trail: [] },
-      { id: 'p_b', label: '3', x: -0.35, y: -0.25, vx: 0, vy: 0, mass: 0.8, isFixed: false, color: '#34d399', radius: 10, trail: [] },
+      { id: 'p_a', label: '1', x: -1.45, y: -0.05, vx: 0, vy: 0, mass: 1.0, isFixed: true, color: INKS.steel, radius: 6, trail: [] },
+      { id: 'p_c', label: '2', x: -1.0, y: -0.75, vx: 0, vy: 0, mass: 1.0, isFixed: true, color: INKS.silver, radius: 7, trail: [] },
+      { id: 'p_b', label: '3', x: -0.35, y: -0.25, vx: 0, vy: 0, mass: 0.8, isFixed: false, color: INKS.green, radius: 10, trail: [] },
     ],
     bodies: [
       {
@@ -629,7 +629,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 2.0,
         restitution: 0.7,
         friction: 0.1,
-        color: '#38bdf8',
+        color: INKS.blue,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -647,7 +647,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.0,
         restitution: 0.7,
         friction: 0.1,
-        color: '#f472b6',
+        color: INKS.magenta,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -665,7 +665,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.0,
         restitution: 0.75,
         friction: 0.2,
-        color: '#fbbf24',
+        color: INKS.ochre,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -688,6 +688,8 @@ const PRESET_STATES: Record<string, WorldState> = {
         restAngle: Math.PI * 0.45,
       },
     ],
+    sliders: [],
+    gears: [],
     hinges: [
       {
         id: 'h_motor',
@@ -742,7 +744,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0.35,
         friction: 0.5,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -760,7 +762,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.8,
         restitution: 0.25,
         friction: 0.4,
-        color: '#38bdf8',
+        color: INKS.blue,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -778,7 +780,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.5,
         restitution: 0.4,
         friction: 0.4,
-        color: '#f472b6',
+        color: INKS.magenta,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -789,6 +791,8 @@ const PRESET_STATES: Record<string, WorldState> = {
     pulleys: [],
     torsionSprings: [],
     hinges: [],
+    sliders: [],
+    gears: [],
     thrusters: [
       {
         id: 'th_main',
@@ -823,10 +827,10 @@ const PRESET_STATES: Record<string, WorldState> = {
   'rotating-wall': {
     time: 0,
     particles: [
-      { id: 'p1', label: '1', x: -0.9, y: 1.3, vx: 0.4, vy: 0, mass: 1, isFixed: false, color: '#38bdf8', radius: 10, trail: [] },
-      { id: 'p2', label: '2', x: 0.8, y: 1.5, vx: -0.5, vy: 0, mass: 1, isFixed: false, color: '#f472b6', radius: 10, trail: [] },
-      { id: 'p3', label: '3', x: 0.0, y: 1.7, vx: 0.1, vy: 0, mass: 1, isFixed: false, color: '#34d399', radius: 10, trail: [] },
-      { id: 'p4', label: '4', x: -0.4, y: 1.1, vx: 0.2, vy: 0, mass: 1, isFixed: false, color: '#fbbf24', radius: 10, trail: [] },
+      { id: 'p1', label: '1', x: -0.9, y: 1.3, vx: 0.4, vy: 0, mass: 1, isFixed: false, color: INKS.blue, radius: 10, trail: [] },
+      { id: 'p2', label: '2', x: 0.8, y: 1.5, vx: -0.5, vy: 0, mass: 1, isFixed: false, color: INKS.magenta, radius: 10, trail: [] },
+      { id: 'p3', label: '3', x: 0.0, y: 1.7, vx: 0.1, vy: 0, mass: 1, isFixed: false, color: INKS.green, radius: 10, trail: [] },
+      { id: 'p4', label: '4', x: -0.4, y: 1.1, vx: 0.2, vy: 0, mass: 1, isFixed: false, color: INKS.ochre, radius: 10, trail: [] },
     ],
     bodies: [
       {
@@ -843,7 +847,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 10,
         restitution: 0.85,
         friction: 0.05,
-        color: '#a78bfa',
+        color: INKS.purple,
         kinematic: { vx: 0, vy: 0, omega: 2.1, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -861,7 +865,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 10,
         restitution: 0.85,
         friction: 0.05,
-        color: '#38bdf8',
+        color: INKS.blue,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0.18, freq: 1.3 },
         trail: [],
       },
@@ -879,7 +883,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0.8,
         friction: 0.05,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -897,7 +901,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0.8,
         friction: 0.05,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -915,7 +919,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0.8,
         friction: 0.05,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -972,7 +976,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0.3,
         friction: 0.35,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -990,7 +994,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 100,
         restitution: 0.3,
         friction: 0.45,
-        color: '#64748b',
+        color: INKS.slate,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -1008,7 +1012,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.5,
         restitution: 0.4,
         friction: 0.4,
-        color: '#38bdf8',
+        color: INKS.blue,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -1026,7 +1030,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 1.2,
         restitution: 0.25,
         friction: 0.45,
-        color: '#fbbf24',
+        color: INKS.ochre,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -1044,7 +1048,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         mass: 2.0,
         restitution: 0.2,
         friction: 0.45,
-        color: '#34d399',
+        color: INKS.green,
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
         trail: [],
       },
@@ -1061,9 +1065,9 @@ const PRESET_STATES: Record<string, WorldState> = {
   'double-pendulum': {
     time: 0,
     particles: [
-      { id: 'p0', label: '0', x: 0, y: 1.2, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 6, trail: [] },
-      { id: 'p1', label: '1', x: 1.0, y: 1.2, vx: 0, vy: 0, mass: 1, isFixed: false, color: '#38bdf8', radius: 10, trail: [] },
-      { id: 'p2', label: '2', x: 2.0, y: 1.35, vx: 0, vy: 0, mass: 1, isFixed: false, color: '#f472b6', radius: 10, trail: [] },
+      { id: 'p0', label: '0', x: 0, y: 1.2, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 6, trail: [] },
+      { id: 'p1', label: '1', x: 1.0, y: 1.2, vx: 0, vy: 0, mass: 1, isFixed: false, color: INKS.blue, radius: 10, trail: [] },
+      { id: 'p2', label: '2', x: 2.0, y: 1.35, vx: 0, vy: 0, mass: 1, isFixed: false, color: INKS.magenta, radius: 10, trail: [] },
     ],
     bodies: [],
     springs: [],
@@ -1081,8 +1085,8 @@ const PRESET_STATES: Record<string, WorldState> = {
   'brachistochrone': {
     time: 0,
     particles: [
-      { id: 'p1', label: '1', x: -1.24, y: 1.65, vx: 0, vy: 0, mass: 1, isFixed: false, color: '#38bdf8', radius: 10, trail: [] },
-      { id: 'p2', label: '2', x: -1.24, y: 0.02, vx: 0, vy: 0, mass: 1, isFixed: false, color: '#f472b6', radius: 10, trail: [] },
+      { id: 'p1', label: '1', x: -1.24, y: 1.65, vx: 0, vy: 0, mass: 1, isFixed: false, color: INKS.blue, radius: 10, trail: [] },
+      { id: 'p2', label: '2', x: -1.24, y: 0.02, vx: 0, vy: 0, mass: 1, isFixed: false, color: INKS.magenta, radius: 10, trail: [] },
     ],
     bodies: [],
     springs: [],
@@ -1090,9 +1094,9 @@ const PRESET_STATES: Record<string, WorldState> = {
     ropes: [],
     ...emptyLinks,
     walls: [
-      { id: 'w_line', x1: -1.3, y1: -0.05, x2: cycloidEndX, y2: -0.05 - cycloidDrop, restitution: 0, friction: 0, color: '#f472b6' },
-      { id: 'w_stop1', x1: cycloidEndX + 0.08, y1: 1.6 - cycloidDrop - 0.1, x2: cycloidEndX + 0.08, y2: 1.6 - cycloidDrop + 0.4, restitution: 0.2, friction: 0.1, color: '#64748b' },
-      { id: 'w_stop2', x1: cycloidEndX + 0.08, y1: -0.05 - cycloidDrop - 0.1, x2: cycloidEndX + 0.08, y2: -0.05 - cycloidDrop + 0.4, restitution: 0.2, friction: 0.1, color: '#64748b' },
+      { id: 'w_line', x1: -1.3, y1: -0.05, x2: cycloidEndX, y2: -0.05 - cycloidDrop, restitution: 0, friction: 0, color: INKS.magenta },
+      { id: 'w_stop1', x1: cycloidEndX + 0.08, y1: 1.6 - cycloidDrop - 0.1, x2: cycloidEndX + 0.08, y2: 1.6 - cycloidDrop + 0.4, restitution: 0.2, friction: 0.1, color: INKS.slate },
+      { id: 'w_stop2', x1: cycloidEndX + 0.08, y1: -0.05 - cycloidDrop - 0.1, x2: cycloidEndX + 0.08, y2: -0.05 - cycloidDrop + 0.4, restitution: 0.2, friction: 0.1, color: INKS.slate },
     ],
     curves: [
       {
@@ -1102,7 +1106,7 @@ const PRESET_STATES: Record<string, WorldState> = {
         points: generateCurvePoints(cycloidSpec),
         restitution: 0,
         friction: 0,
-        color: '#38bdf8',
+        color: INKS.blue,
       },
     ],
     settings: { ...baseSettings, substeps: 24, maxTrailLength: 180 },
@@ -1111,9 +1115,9 @@ const PRESET_STATES: Record<string, WorldState> = {
   'rope-and-ramp': {
     time: 0,
     particles: [
-      { id: 'p0', label: '0', x: -0.7, y: 1.5, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 6, trail: [] },
-      { id: 'p1', label: '1', x: -0.1, y: 1.5, vx: 0, vy: 1.2, mass: 1, isFixed: false, color: '#fde047', radius: 10, trail: [] },
-      { id: 'p2', label: '2', x: 0.8, y: 1.4, vx: -0.3, vy: 0, mass: 1, isFixed: false, color: '#34d399', radius: 10, trail: [] },
+      { id: 'p0', label: '0', x: -0.7, y: 1.5, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 6, trail: [] },
+      { id: 'p1', label: '1', x: -0.1, y: 1.5, vx: 0, vy: 1.2, mass: 1, isFixed: false, color: INKS.ochre, radius: 10, trail: [] },
+      { id: 'p2', label: '2', x: 0.8, y: 1.4, vx: -0.3, vy: 0, mass: 1, isFixed: false, color: INKS.green, radius: 10, trail: [] },
     ],
     bodies: [],
     springs: [],
@@ -1121,8 +1125,8 @@ const PRESET_STATES: Record<string, WorldState> = {
     ropes: [{ id: 'rp1', aId: 'p0', bId: 'p1', length: 1.25 }],
     ...emptyLinks,
     walls: [
-      { id: 'w1', x1: -2.0, y1: -0.7, x2: 2.0, y2: -0.7, restitution: 0.75, friction: 0.05, color: '#64748b' },
-      { id: 'w2', x1: 0.1, y1: 0.7, x2: 1.6, y2: 0.1, restitution: 0.6, friction: 0.02, color: '#34d399' },
+      { id: 'w1', x1: -2.0, y1: -0.7, x2: 2.0, y2: -0.7, restitution: 0.75, friction: 0.05, color: INKS.slate },
+      { id: 'w2', x1: 0.1, y1: 0.7, x2: 1.6, y2: 0.1, restitution: 0.6, friction: 0.02, color: INKS.green },
     ],
     curves: [],
     settings: { ...baseSettings },
@@ -1131,8 +1135,8 @@ const PRESET_STATES: Record<string, WorldState> = {
   'spring-pendulum': {
     time: 0,
     particles: [
-      { id: 'p0', label: '0', x: 0, y: 1.4, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 6, trail: [] },
-      { id: 'p1', label: '1', x: 1.1, y: 1.1, vx: 0, vy: -0.5, mass: 1, isFixed: false, color: '#34d399', radius: 11, trail: [] },
+      { id: 'p0', label: '0', x: 0, y: 1.4, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 6, trail: [] },
+      { id: 'p1', label: '1', x: 1.1, y: 1.1, vx: 0, vy: -0.5, mass: 1, isFixed: false, color: INKS.green, radius: 11, trail: [] },
     ],
     bodies: [],
     springs: [{ id: 's1', aId: 'p0', bId: 'p1', k: 35, damping: 0, restLength: 0.9 }],
@@ -1147,10 +1151,10 @@ const PRESET_STATES: Record<string, WorldState> = {
   'coupled-oscillators': {
     time: 0,
     particles: [
-      { id: 'p0', label: '0', x: -2.1, y: 0, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 6, trail: [] },
-      { id: 'p1', label: '1', x: -0.3, y: 0.4, vx: 0, vy: 0, mass: 1, isFixed: false, color: '#38bdf8', radius: 11, trail: [] },
-      { id: 'p2', label: '2', x: 0.7, y: 0, vx: 0, vy: 0, mass: 1, isFixed: false, color: '#a78bfa', radius: 11, trail: [] },
-      { id: 'p3', label: '3', x: 2.1, y: 0, vx: 0, vy: 0, mass: 1, isFixed: true, color: '#94a3b8', radius: 6, trail: [] },
+      { id: 'p0', label: '0', x: -2.1, y: 0, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 6, trail: [] },
+      { id: 'p1', label: '1', x: -0.3, y: 0.4, vx: 0, vy: 0, mass: 1, isFixed: false, color: INKS.blue, radius: 11, trail: [] },
+      { id: 'p2', label: '2', x: 0.7, y: 0, vx: 0, vy: 0, mass: 1, isFixed: false, color: INKS.purple, radius: 11, trail: [] },
+      { id: 'p3', label: '3', x: 2.1, y: 0, vx: 0, vy: 0, mass: 1, isFixed: true, color: INKS.steel, radius: 6, trail: [] },
     ],
     bodies: [],
     springs: [
@@ -1169,9 +1173,9 @@ const PRESET_STATES: Record<string, WorldState> = {
   'three-body': {
     time: 0,
     particles: [
-      { id: 'p1', label: '1', x: -0.97000436, y: 0.24308753, vx: 0.466203685, vy: 0.43236573, mass: 1, isFixed: false, color: '#38bdf8', radius: 9, trail: [] },
-      { id: 'p2', label: '2', x: 0.97000436, y: -0.24308753, vx: 0.466203685, vy: 0.43236573, mass: 1, isFixed: false, color: '#f472b6', radius: 9, trail: [] },
-      { id: 'p3', label: '3', x: 0, y: 0, vx: -0.93240737, vy: -0.86473146, mass: 1, isFixed: false, color: '#fbbf24', radius: 9, trail: [] },
+      { id: 'p1', label: '1', x: -0.97000436, y: 0.24308753, vx: 0.466203685, vy: 0.43236573, mass: 1, isFixed: false, color: INKS.blue, radius: 9, trail: [] },
+      { id: 'p2', label: '2', x: 0.97000436, y: -0.24308753, vx: 0.466203685, vy: 0.43236573, mass: 1, isFixed: false, color: INKS.magenta, radius: 9, trail: [] },
+      { id: 'p3', label: '3', x: 0, y: 0, vx: -0.93240737, vy: -0.86473146, mass: 1, isFixed: false, color: INKS.ochre, radius: 9, trail: [] },
     ],
     bodies: [],
     springs: [],

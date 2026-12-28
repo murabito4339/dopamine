@@ -4,10 +4,12 @@ import { Inspector } from './components/Inspector';
 import { MathPanel, type EnergyPoint } from './components/MathPanel';
 import { ToolBar } from './components/ToolBar';
 import { ToolPalette } from './components/ToolPalette';
+import { TransportBar } from './components/TransportBar';
 import type { ToolType } from './components/tools';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
 import { createFieldSettings } from './engine/fieldSettings';
 import { removeEntity } from './engine/links';
+import { convertLegacyColors } from './engine/palette';
 import { createPresetWorld, PRESETS } from './engine/presets';
 import { stepPhysics } from './engine/solver';
 import type { FieldSettings, FrameKind, WorldState } from './engine/types';
@@ -33,6 +35,8 @@ function importFieldSettings(saved: Partial<FieldSettings>): FieldSettings {
 
 export default function App() {
   const [currentPresetId, setCurrentPresetId] = useState(INITIAL_PRESET_ID);
+  /** 読み込んだファイル。プリセットを表示しているときは null */
+  const [importedFile, setImportedFile] = useState<{ name: string; json: string } | null>(null);
   const worldRef = useRef<WorldState>(createPresetWorld(INITIAL_PRESET_ID));
   const cameraRef = useRef<Camera>({ x: 0, y: 0.3, pixelsPerMeter: 130 });
 
@@ -108,6 +112,7 @@ export default function App() {
 
   const handleSelectPreset = (id: string) => {
     setCurrentPresetId(id);
+    setImportedFile(null);
     worldRef.current = createPresetWorld(id);
     cameraRef.current = { ...(PRESETS.find((p) => p.id === id)?.camera ?? DEFAULT_CAMERA) };
     setSelection(null);
@@ -116,7 +121,9 @@ export default function App() {
   };
 
   const handleReset = () => {
-    worldRef.current = createPresetWorld(currentPresetId);
+    worldRef.current = importedFile
+      ? (JSON.parse(importedFile.json) as WorldState)
+      : createPresetWorld(currentPresetId);
     setEnergyHistory([]);
     syncAnalysis(false);
   };
@@ -153,6 +160,10 @@ export default function App() {
       world.torsionSprings = world.torsionSprings.filter((ts) => ts.id !== sel.id);
     } else if (sel.kind === 'hinge') {
       world.hinges = world.hinges.filter((h) => h.id !== sel.id);
+    } else if (sel.kind === 'slider') {
+      world.sliders = world.sliders.filter((sl) => sl.id !== sel.id);
+    } else if (sel.kind === 'gear') {
+      world.gears = world.gears.filter((g) => g.id !== sel.id);
     } else if (sel.kind === 'thruster') {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
     }
@@ -175,7 +186,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `dopa-${currentPresetId}.json`;
+    a.download = importedFile ? `${importedFile.name}.json` : `dopa-${currentPresetId}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -187,7 +198,7 @@ export default function App() {
         const parsed = JSON.parse(String(reader.result)) as Partial<WorldState>;
         if (Array.isArray(parsed.particles) && parsed.settings) {
           const s = parsed.settings;
-          worldRef.current = {
+          const world: WorldState = {
             time: parsed.time ?? 0,
             frameAngle: parsed.frameAngle,
             particles: parsed.particles,
@@ -198,6 +209,8 @@ export default function App() {
             pulleys: parsed.pulleys ?? [],
             torsionSprings: parsed.torsionSprings ?? [],
             hinges: parsed.hinges ?? [],
+            sliders: parsed.sliders ?? [],
+            gears: parsed.gears ?? [],
             thrusters: parsed.thrusters ?? [],
             walls: parsed.walls ?? [],
             curves: (parsed.curves ?? []).map((c) => ({
@@ -218,6 +231,13 @@ export default function App() {
               ...importFieldSettings(s),
             },
           };
+          // sliders が無いのは、暗い背景の配色だったころのファイル
+          if (!parsed.sliders) convertLegacyColors(world);
+          worldRef.current = world;
+          setImportedFile({
+            name: file.name.replace(/\.json$/i, ''),
+            json: JSON.stringify(world),
+          });
           setSelection(null);
           setEnergyHistory([]);
           syncAnalysis(false);
@@ -229,7 +249,10 @@ export default function App() {
     reader.readAsText(file);
   };
 
-  const currentPreset = PRESETS.find((p) => p.id === currentPresetId);
+  const currentPreset = importedFile
+    ? undefined
+    : PRESETS.find((p) => p.id === currentPresetId);
+  const title = currentPreset?.name ?? importedFile?.name ?? '';
 
   const selectedEntryKind =
     selection?.kind === 'particle' || selection?.kind === 'body' ? selection.kind : null;
@@ -237,15 +260,12 @@ export default function App() {
     selection?.kind === 'particle' || selection?.kind === 'body' ? selection.id : null;
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-[#08090d] text-slate-200">
+    <div className="flex h-dvh w-screen flex-col">
       <ToolBar
-        isPlaying={isPlaying}
-        onTogglePlay={() => setIsPlaying((p) => !p)}
-        onStepFrame={handleStepFrame}
-        onReset={handleReset}
         onClearTrails={handleClearTrails}
         presets={PRESETS}
-        currentPresetId={currentPresetId}
+        currentPresetId={currentPreset?.id ?? null}
+        title={title}
         onSelectPreset={handleSelectPreset}
         renderFlags={renderFlags}
         onToggleOption={handleToggleOption}
@@ -261,62 +281,76 @@ export default function App() {
           onChangeFrame={handleChangeFrame}
         />
 
-        <div className="min-h-0 min-w-0 flex-1">
-          <CanvasView
-            worldRef={worldRef}
-            cameraRef={cameraRef}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1">
+            <CanvasView
+              worldRef={worldRef}
+              cameraRef={cameraRef}
+              isPlaying={isPlaying}
+              activeTool={activeTool}
+              selection={selection}
+              onSelect={(sel) => {
+                setSelection(sel);
+                // スライダーと歯車は、置いた直後に範囲や種類を決められるようにする
+                const wasJustMade = sel?.kind === 'slider' || sel?.kind === 'gear';
+                if (sel && (activeTool === 'select' || wasJustMade)) {
+                  setRightTab('inspector');
+                }
+              }}
+              renderFlags={renderFlags}
+              onWorldMutated={handleWorldMutated}
+            />
+          </div>
+          <TransportBar
             isPlaying={isPlaying}
+            time={simTime}
             activeTool={activeTool}
-            selection={selection}
-            onSelect={(sel) => {
-              setSelection(sel);
-              if (sel && activeTool === 'select') {
-                setRightTab('inspector');
-              }
-            }}
-            renderFlags={renderFlags}
-            onWorldMutated={handleWorldMutated}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+            onStepFrame={handleStepFrame}
+            onReset={handleReset}
           />
         </div>
 
-        <aside className="flex h-72 w-full flex-col border-t border-white/10 bg-[#0c0f16] md:h-auto md:w-88 md:border-t-0 md:border-l">
-          {currentPreset && (
-            <div className="hidden shrink-0 border-b border-white/10 px-4 py-3 md:block">
-              <h2 className="text-xs font-semibold text-slate-100">{currentPreset.name}</h2>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">{currentPreset.description}</p>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 border-b border-white/10 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => setRightTab('math')}
-              className={`py-2.5 transition ${
-                rightTab === 'math'
-                  ? 'border-b-2 border-sky-400 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              運動方程式・解析
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab('inspector')}
-              className={`py-2.5 transition ${
-                rightTab === 'inspector'
-                  ? 'border-b-2 border-sky-400 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              詳細設定・環境
-            </button>
+        <aside className="flex h-64 w-full shrink-0 flex-col border-t border-ink bg-panel md:h-auto md:w-[340px] md:border-t-0 md:border-l">
+          <div className="hidden shrink-0 px-4 pt-3 pb-3 md:block">
+            <h2 className="text-[15px] leading-snug font-bold">{title}</h2>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-ink-soft">
+              {currentPreset?.description ?? '読み込んだファイルです。'}
+            </p>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <div role="tablist" className="flex shrink-0 gap-5 px-4 md:pt-1">
+            {(
+              [
+                ['math', '式とエネルギー'],
+                ['inspector', '設定'],
+              ] as const
+            ).map(([tab, label]) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={rightTab === tab}
+                onClick={() => setRightTab(tab)}
+                className={`border-b-3 py-1.5 text-[13px] ${
+                  rightTab === tab
+                    ? 'border-ink font-bold'
+                    : 'border-transparent text-ink-soft hover:text-ink'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* 選択が変わったら作り直して、設定の先頭から見せる */}
+          <div
+            key={rightTab === 'inspector' ? (selection?.id ?? 'none') : 'math'}
+            className="min-h-0 flex-1 overflow-y-auto"
+          >
             {rightTab === 'math' ? (
               <MathPanel
                 analysis={analysis}
-                time={simTime}
                 energyHistory={energyHistory}
                 selectedKind={selectedEntryKind}
                 selectedId={selectedEntryId}

@@ -1,21 +1,119 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+@import "@fontsource/b612/latin-400.css";
+@import "@fontsource/b612/latin-700.css";
+@import "@fontsource/biz-udpgothic/400.css";
+@import "@fontsource/biz-udpgothic/700.css";
 
-html,
-body,
-#root {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  height: 100%;
-  background-color: #08090d;
-  color: #e5e7eb;
-  overflow: hidden;
-  user-select: none;
+/*
+ * 方眼紙と、教科書の二色刷りの図を手本にした配色。
+ * - ink:    文字・線・選択中（黒地に白抜き）
+ * - signal: 動いているもの、限界に近いもの、消す操作だけに使う
+ */
+@theme {
+  --color-paper: #ffffff;
+  --color-panel: #eef1f1;
+  --color-hover: #dfe5e5;
+  --color-rule: #c3cccc;
+  --color-ink: #14181b;
+  --color-ink-soft: #465055;
+  --color-ink-faint: #66727a;
+  --color-signal: #d0311e;
+
+  /* 数字と英字は計器用の B612（数字の幅がそろっている）、日本語は教科書にも使われる UD 書体 */
+  --font-sans: "B612", "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", sans-serif;
 }
 
-/* 左右のパネルのスクロールバーを細く、暗い配色に合わせる */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #334155 transparent;
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--color-panel);
+    color: var(--color-ink);
+    user-select: none;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #a9b4b5 transparent;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 1px;
+  }
+
+  input[type="checkbox"],
+  input[type="range"] {
+    accent-color: var(--color-ink);
+  }
+}
+
+@layer components {
+  /* 数値・選択の入力欄。下線だけの記入欄にする */
+  .field {
+    width: 100%;
+    border-bottom: 1px solid var(--color-ink-faint);
+    background: var(--color-paper);
+    padding: 3px 6px;
+    font-size: 12px;
+    color: var(--color-ink);
+    outline: none;
+  }
+  .field:focus {
+    border-bottom-color: var(--color-ink);
+    box-shadow: 0 1px 0 var(--color-ink);
+  }
+  .field:disabled {
+    background: transparent;
+    color: var(--color-ink-faint);
+  }
+
+  .swatch {
+    height: 26px;
+    cursor: pointer;
+    border: 1px solid var(--color-rule);
+    background: var(--color-paper);
+    padding: 2px;
+  }
+
+  .btn {
+    border: 1px solid var(--color-ink);
+    background: var(--color-paper);
+    padding: 5px 12px;
+    font-size: 12px;
+    line-height: 1.3;
+    white-space: nowrap;
+    color: var(--color-ink);
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--color-hover);
+  }
+  .btn:disabled {
+    border-color: var(--color-rule);
+    color: var(--color-ink-faint);
+  }
+
+  .danger-link {
+    font-size: 11px;
+    color: var(--color-signal);
+  }
+  .danger-link:hover {
+    text-decoration: underline;
+  }
+
+  /* 項目の中の小さなまとまり */
+  .subsection {
+    border-top: 1px solid var(--color-rule);
+    padding-top: 10px;
+  }
 }

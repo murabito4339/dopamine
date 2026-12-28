@@ -3,6 +3,7 @@ import type {
   Particle,
   Pulley,
   RigidBody,
+  Slider,
   Vec2,
   WorldState,
 } from './types';
@@ -147,6 +148,7 @@ export function removeEntity(world: WorldState, kind: EntityKind, id: string): v
   world.thrusters = world.thrusters.filter(
     (th) => !(th.targetKind === kind && th.targetId === id)
   );
+  world.sliders = world.sliders.filter((sl) => !endIs(kind, id, sl.targetId, sl.targetLocal));
 
   if (kind === 'particle') {
     world.particles = world.particles.filter((p) => p.id !== id);
@@ -156,11 +158,39 @@ export function removeEntity(world: WorldState, kind: EntityKind, id: string): v
   } else {
     world.bodies = world.bodies.filter((b) => b.id !== id);
     world.hinges = world.hinges.filter((h) => h.bodyAId !== id && h.bodyBId !== id);
+    world.gears = world.gears.filter((g) => g.bodyAId !== id && g.bodyBId !== id);
   }
 }
 
-/** 停止中に要素を動かしたとき、棒の長さと紐の最大長を新しい配置に合わせる */
-export function refitLinkLengths(world: WorldState, kind: EntityKind, id: string): void {
+/** スライダーの基準点から測った、直線に沿う位置と直線からのずれ */
+export function sliderOffsets(slider: Slider, point: Vec2): { along: number; across: number } {
+  const dx = point.x - slider.x;
+  const dy = point.y - slider.y;
+  const cos = Math.cos(slider.angle);
+  const sin = Math.sin(slider.angle);
+  return { along: dx * cos + dy * sin, across: -dx * sin + dy * cos };
+}
+
+/** 再生中につまんで動かす要素を、スライダーの直線と可動範囲の上へ戻す */
+export function keepOnSliders(world: WorldState, kind: EntityKind, id: string): void {
+  const entities = new EntityIndex(world);
+  for (const sl of world.sliders) {
+    if (!endIs(kind, id, sl.targetId, sl.targetLocal)) continue;
+    const a = entities.anchor(sl.targetId, sl.targetLocal);
+    if (!a) continue;
+    const { along, across } = sliderOffsets(sl, a);
+    const kept = sl.limitEnabled
+      ? Math.max(sl.minOffset, Math.min(sl.maxOffset, along))
+      : along;
+    const cos = Math.cos(sl.angle);
+    const sin = Math.sin(sl.angle);
+    a.target.x += (kept - along) * cos + across * sin;
+    a.target.y += (kept - along) * sin - across * cos;
+  }
+}
+
+/** 停止中に要素を動かしたとき、接続の長さや基準位置を新しい配置に合わせる */
+export function refitConnections(world: WorldState, kind: EntityKind, id: string): void {
   const entities = new EntityIndex(world);
   const span = (link: LinkEnds): number | null => {
     const a = entities.anchor(link.aId, link.aLocal);
@@ -177,5 +207,19 @@ export function refitLinkLengths(world: WorldState, kind: EntityKind, id: string
     if (!linkTouches(rp, kind, id)) continue;
     const dist = span(rp);
     if (dist !== null && dist > rp.length) rp.length = dist;
+  }
+  for (const sl of world.sliders) {
+    if (!endIs(kind, id, sl.targetId, sl.targetLocal)) continue;
+    const a = entities.anchor(sl.targetId, sl.targetLocal);
+    if (!a) continue;
+    const { across } = sliderOffsets(sl, a);
+    sl.x -= across * Math.sin(sl.angle);
+    sl.y += across * Math.cos(sl.angle);
+    if (a.kind === 'body') sl.restAngle = (a.target as RigidBody).angle;
+  }
+  for (const g of world.gears) {
+    if (g.bodyAId !== id && g.bodyBId !== id) continue;
+    g.phase = undefined;
+    g.centerAngle = undefined;
   }
 }

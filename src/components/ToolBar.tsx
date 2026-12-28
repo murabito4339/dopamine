@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { PRESET_CATEGORIES, PRESET_CATEGORY_LABELS, type PresetMeta } from '../engine/presets';
+import type { PresetMeta } from '../engine/presets';
+import { PresetIndex } from './PresetIndex';
 
 export type RenderFlagKey = 'showGrid' | 'showTrails' | 'showVectors' | 'showLabels' | 'showFields';
 
 interface ToolBarProps {
-  isPlaying: boolean;
-  onTogglePlay: () => void;
-  onStepFrame: () => void;
-  onReset: () => void;
   onClearTrails: () => void;
   presets: PresetMeta[];
-  currentPresetId: string;
+  currentPresetId: string | null;
+  /** 表示中のプリセット、または読み込んだファイルの名前 */
+  title: string;
   onSelectPreset: (id: string) => void;
   renderFlags: Record<RenderFlagKey, boolean>;
   onToggleOption: (key: RenderFlagKey) => void;
@@ -19,22 +18,19 @@ interface ToolBarProps {
 }
 
 const VIEW_OPTIONS: { key: RenderFlagKey; label: string }[] = [
-  { key: 'showGrid', label: 'グリッド' },
+  { key: 'showGrid', label: '方眼と目盛り' },
   { key: 'showTrails', label: '軌跡' },
   { key: 'showVectors', label: '速度ベクトル' },
   { key: 'showLabels', label: 'ラベル' },
   { key: 'showFields', label: '電場・磁場・座標系' },
 ];
 
-/** 上部ヘッダー：プリセット / 再生操作 / 表示 / ファイル */
+/** 上部: プリセットの目次 / 表示 / ファイル */
 export function ToolBar({
-  isPlaying,
-  onTogglePlay,
-  onStepFrame,
-  onReset,
   onClearTrails,
   presets,
   currentPresetId,
+  title,
   onSelectPreset,
   renderFlags,
   onToggleOption,
@@ -52,101 +48,44 @@ export function ToolBar({
   };
 
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 bg-[#0d1017] px-3 py-2">
-      {/* ロゴ + プリセット */}
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8]" />
-          <h1 className="text-sm font-semibold tracking-wider text-slate-100">DOPA SANDBOX</h1>
-        </div>
+    <header className="relative flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-ink bg-panel px-3 py-2">
+      <h1 className="shrink-0 text-[17px] font-bold md:w-[196px]">
+        DOPA
+        <span className="ml-2 hidden text-[12px] font-normal text-ink-soft sm:inline">
+          物理サンドボックス
+        </span>
+      </h1>
 
-        <label className="flex min-w-0 items-center gap-2 text-[11px] text-slate-500">
-          <span className="hidden shrink-0 sm:inline">プリセット</span>
-          <select
-            value={currentPresetId}
-            onChange={(e) => onSelectPreset(e.target.value)}
-            className="min-w-0 rounded-md border border-white/15 bg-slate-900 px-2.5 py-1 text-xs text-slate-200 outline-none focus:border-sky-400"
-          >
-            {PRESET_CATEGORIES.map((category) => (
-              <optgroup key={category} label={PRESET_CATEGORY_LABELS[category]}>
-                {presets
-                  .filter((p) => p.category === category)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
-      </div>
+      <PresetIndex
+        presets={presets}
+        currentPresetId={currentPresetId}
+        title={title}
+        onSelect={onSelectPreset}
+      />
 
-      {/* 再生操作 */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onTogglePlay}
-          title="Space キーでも切替"
-          className={`w-24 rounded-md px-3 py-1 text-xs font-semibold transition ${
-            isPlaying
-              ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/50 hover:bg-amber-500/30'
-              : 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/50 hover:bg-emerald-500/30'
-          }`}
-        >
-          {isPlaying ? '⏸ 一時停止' : '▶ 再生'}
-        </button>
-        <HeaderButton onClick={onStepFrame} disabled={isPlaying} title="停止中に 1 フレーム進める">
-          コマ送り
-        </HeaderButton>
-        <HeaderButton onClick={onReset} title="プリセットを初期状態に戻す">
-          リセット
-        </HeaderButton>
-      </div>
-
-      <div className="ml-auto flex items-center gap-1.5">
-        {/* 表示メニュー */}
+      <div className="ml-auto flex gap-2">
         <Dropdown label="表示">
           {VIEW_OPTIONS.map((opt) => (
             <label
               key={opt.key}
-              className="flex cursor-pointer items-center justify-between gap-6 rounded px-2 py-1.5 text-xs text-slate-300 hover:bg-white/5"
+              className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 text-[12px] whitespace-nowrap hover:bg-hover"
             >
-              {opt.label}
               <input
                 type="checkbox"
                 checked={renderFlags[opt.key]}
                 onChange={() => onToggleOption(opt.key)}
-                className="accent-sky-400"
               />
+              {opt.label}
             </label>
           ))}
-          <div className="my-1 h-px bg-white/10" />
-          <button
-            type="button"
-            onClick={onClearTrails}
-            className="w-full rounded px-2 py-1.5 text-left text-xs text-slate-300 hover:bg-white/5"
-          >
-            軌跡を消去
-          </button>
+          <MenuButton onClick={onClearTrails} separated>
+            軌跡を消す
+          </MenuButton>
         </Dropdown>
 
-        {/* ファイル */}
         <Dropdown label="ファイル">
-          <button
-            type="button"
-            onClick={onExportJson}
-            className="w-full rounded px-2 py-1.5 text-left text-xs whitespace-nowrap text-slate-300 hover:bg-white/5"
-          >
-            JSON で保存
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="w-full rounded px-2 py-1.5 text-left text-xs whitespace-nowrap text-slate-300 hover:bg-white/5"
-          >
-            JSON を読み込み…
-          </button>
+          <MenuButton onClick={onExportJson}>JSON で保存</MenuButton>
+          <MenuButton onClick={() => fileInputRef.current?.click()}>JSON を読み込む…</MenuButton>
         </Dropdown>
         <input
           ref={fileInputRef}
@@ -160,24 +99,22 @@ export function ToolBar({
   );
 }
 
-function HeaderButton({
+function MenuButton({
   children,
   onClick,
-  disabled,
-  title,
+  separated = false,
 }: {
   children: ReactNode;
   onClick: () => void;
-  disabled?: boolean;
-  title?: string;
+  separated?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={disabled}
-      title={title}
-      className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300 transition hover:bg-white/10 disabled:opacity-40 disabled:hover:bg-white/5"
+      className={`block w-full px-3 py-2 text-left text-[12px] whitespace-nowrap hover:bg-hover ${
+        separated ? 'border-t border-rule' : ''
+      }`}
     >
       {children}
     </button>
@@ -210,20 +147,13 @@ function Dropdown({ label, children }: { label: string; children: ReactNode }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition ${
-          open
-            ? 'border-sky-400/50 bg-white/10 text-slate-100'
-            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-        }`}
+        className={`px-2.5 py-1.5 text-[12px] ${open ? 'bg-ink text-paper' : 'hover:bg-hover'}`}
       >
         {label}
-        <span aria-hidden className="text-[9px] text-slate-500">
-          ▼
-        </span>
       </button>
       {open && (
         <div
-          className="absolute top-full right-0 z-30 mt-1 min-w-40 rounded-lg border border-white/15 bg-slate-900 p-1 shadow-2xl"
+          className="absolute top-full right-0 z-30 mt-1 min-w-44 border border-ink bg-paper"
           onClick={(e) => {
             // ボタン操作（チェックボックス以外）ではメニューを閉じる
             if ((e.target as HTMLElement).tagName === 'BUTTON') setOpen(false);

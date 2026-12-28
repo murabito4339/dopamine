@@ -74,19 +74,27 @@ export interface LinkEnds {
   bLocal?: Vec2;
 }
 
-export interface Spring extends LinkEnds {
+/** 強い力がかかると壊れる接続 */
+export interface Breakable {
+  /** これを超える力 (N) がかかると壊れる。省略時は壊れない */
+  breakForce?: number;
+  /** 直近のフレームでかかった力 (N)。breakForce があるときだけ記録する */
+  load?: number;
+}
+
+export interface Spring extends LinkEnds, Breakable {
   id: string;
   k: number;
   damping: number;
   restLength: number;
 }
 
-export interface Rod extends LinkEnds {
+export interface Rod extends LinkEnds, Breakable {
   id: string;
   length: number;
 }
 
-export interface Rope extends LinkEnds {
+export interface Rope extends LinkEnds, Breakable {
   id: string;
   length: number;
 }
@@ -109,7 +117,41 @@ export interface TorsionSpring {
   restAngle: number;
 }
 
-export interface HingeJoint {
+/** 質点または剛体上の一点を、ワールドに固定した直線の上だけで動かす */
+export interface Slider {
+  id: string;
+  targetId: string;
+  /** 剛体に付くときの取り付け点。省略時は質点 */
+  targetLocal?: Vec2;
+  /** 直線の基準点と向き (rad) */
+  x: number;
+  y: number;
+  angle: number;
+  /** 基準点から測った可動範囲 (m) */
+  limitEnabled: boolean;
+  minOffset: number;
+  maxOffset: number;
+  /** 剛体を restAngle の向きに保つか */
+  lockRotation: boolean;
+  restAngle: number;
+}
+
+/** mesh: かみ合う歯車（逆回転）、belt: ベルト・チェーン（同じ向きに回転） */
+export type GearKind = 'mesh' | 'belt';
+
+/** 2 つの円盤の回転を、半径の比で連動させる */
+export interface GearLink {
+  id: string;
+  kind: GearKind;
+  bodyAId: string;
+  bodyBId: string;
+  /** 回転のずれを直すための記録（計算が自動で設定する） */
+  phase?: number;
+  /** A から見た B の方向。何周したかも数える (rad) */
+  centerAngle?: number;
+}
+
+export interface HingeJoint extends Breakable {
   id: string;
   bodyAId: string;
   bodyBId: string | null;
@@ -122,6 +164,12 @@ export interface HingeJoint {
   springK: number;
   springDamping: number;
   restAngle: number;
+  /** 角度制限。restAngle から測った範囲 (rad) */
+  limitEnabled?: boolean;
+  limitLower?: number;
+  limitUpper?: number;
+  /** つないだ剛体どうしを衝突させない */
+  noCollide?: boolean;
 }
 
 export type ThrusterMode = 'constant' | 'oscillating' | 'manual';
@@ -232,6 +280,8 @@ export interface WorldState {
   pulleys: Pulley[];
   torsionSprings: TorsionSpring[];
   hinges: HingeJoint[];
+  sliders: Slider[];
+  gears: GearLink[];
   thrusters: Thruster[];
   walls: WallLine[];
   curves: WallCurve[];

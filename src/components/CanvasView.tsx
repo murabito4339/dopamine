@@ -6,13 +6,16 @@ import {
   generateCurvePoints,
   type FamousCurveKind,
 } from '../engine/curveUtils';
+import { areDiscsTouching } from '../engine/joints';
 import {
   EntityIndex,
-  refitLinkLengths,
+  keepOnSliders,
+  refitConnections,
   removeEntity,
   worldToLocal,
   type LinkEnd,
 } from '../engine/links';
+import { INKS, OBJECT_COLORS } from '../engine/palette';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import { stepPhysics } from '../engine/solver';
 import type {
@@ -28,16 +31,20 @@ import type {
   Vec2,
   WallCurve,
   WorldState,
+  GearLink,
+  Slider,
 } from '../engine/types';
 import {
-  CHARGE_COLORS,
   drawWorld,
+  getGearShape,
+  getSliderRail,
   getViewRotation,
   screenToWorld,
   worldToScreen,
   type Camera,
 } from '../renderer/drawWorld';
-import { getToolMeta, type ToolType } from './tools';
+import type { ToolType } from './tools';
+import { Segmented } from './ui';
 
 export type Selection =
   | { kind: 'particle'; id: string }
@@ -47,6 +54,8 @@ export type Selection =
   | { kind: 'pulley'; id: string }
   | { kind: 'torsion'; id: string }
   | { kind: 'hinge'; id: string }
+  | { kind: 'slider'; id: string }
+  | { kind: 'gear'; id: string }
   | { kind: 'thruster'; id: string }
   | null;
 
@@ -67,6 +76,11 @@ interface CanvasViewProps {
   onWorldMutated: () => void;
 }
 
+const CURVE_MODE_OPTIONS: { value: CurveMode; label: string }[] = [
+  { value: 'ramp', label: '台' },
+  { value: 'rail', label: 'レール' },
+];
+
 /** 剛体の重心に接続点を吸着させる距離 (px) */
 const CENTER_SNAP_PX = 10;
 
@@ -86,7 +100,8 @@ const PARTICLE_TOOLS: Partial<Record<ToolType, { isFixed: boolean; charge: numbe
   'charge-fixed-negative': { isFixed: true, charge: -1 },
 };
 
-const PALETTE = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#fb7185'];
+/** これより短いドラッグは、向きの指定がないものとして扱う (m) */
+const MIN_DIRECTION_DRAG = 0.08;
 
 function distPointToSegment(
   px: number,
@@ -200,6 +215,14 @@ export function CanvasView({
     start: Vec2;
   } | null>(null);
 
+  /** スライダーと歯車: 対象から向き・相手へのドラッグ */
+  const jointDraggingRef = useRef<{
+    type: 'slider' | 'gear';
+    end: LinkEnd;
+    startWorld: Vec2;
+    currentWorld: Vec2;
+  } | null>(null);
+
   const wallDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
 
   const [cursorClass, setCursorClass] = useState('cursor-crosshair');
@@ -230,6 +253,7 @@ export function CanvasView({
     hingeConnectingRef.current = null;
     thrusterConnectingRef.current = null;
     fieldDrawingRef.current = null;
+    jointDraggingRef.current = null;
     setChainCount(0);
 
     if (activeTool === 'select') setCursorClass('cursor-grab');
@@ -319,6 +343,7 @@ export function CanvasView({
           if (p) {
             p.x = dragP.lastWorld.x;
             p.y = dragP.lastWorld.y;
+            keepOnSliders(world, 'particle', p.id);
             p.vx = 0;
             p.vy = 0;
           }
@@ -330,6 +355,7 @@ export function CanvasView({
           if (b) {
             b.x = dragB.lastWorld.x + dragB.offsetWorld.x;
             b.y = dragB.lastWorld.y + dragB.offsetWorld.y;
+            keepOnSliders(world, 'body', b.id);
             b.vx = 0;
             b.vy = 0;
             b.omega = 0;
@@ -353,6 +379,7 @@ export function CanvasView({
           | 'pulley'
           | 'torsion'
           | 'hinge'
+          | 'joint'
           | 'thruster'
           | null = null;
         let previewStartWorld: Vec2 | null = null;
@@ -376,6 +403,10 @@ export function CanvasView({
           previewType = 'hinge';
           previewStartWorld = hingeConnectingRef.current.startWorld;
           previewEndWorld = hingeConnectingRef.current.currentWorld;
+        } else if (jointDraggingRef.current) {
+          previewType = 'joint';
+          previewStartWorld = jointDraggingRef.current.startWorld;
+          previewEndWorld = jointDraggingRef.current.currentWorld;
         } else if (thrusterConnectingRef.current) {
           previewType = 'thruster';
           previewStartWorld = thrusterConnectingRef.current.startWorld;
@@ -402,6 +433,8 @@ export function CanvasView({
           selectedPulleyId: sel?.kind === 'pulley' ? sel.id : null,
           selectedTorsionId: sel?.kind === 'torsion' ? sel.id : null,
           selectedHingeId: sel?.kind === 'hinge' ? sel.id : null,
+          selectedSliderId: sel?.kind === 'slider' ? sel.id : null,
+          selectedGearId: sel?.kind === 'gear' ? sel.id : null,
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
@@ -505,6 +538,44 @@ export function CanvasView({
       const wy = bA.y + h.localAnchorA.x * sinA + h.localAnchorA.y * cosA;
       const sp = worldToScreen(wx, wy, cam, width, height);
       if (Math.hypot(sx - sp.x, sy - sp.y) <= 13) return h.id;
+    }
+    return null;
+  };
+
+  const hitTestSliderId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    const entities = new EntityIndex(world);
+    for (const sl of [...world.sliders].reverse()) {
+      const ends = getSliderRail(sl, entities);
+      if (!ends) continue;
+      const [s1, s2] = ends.map((p) => worldToScreen(p.x, p.y, cam, width, height));
+      if (distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 8) return sl.id;
+    }
+    return null;
+  };
+
+  /** 歯車はかみ合う点、ベルトは 2 本の線をクリックして選ぶ */
+  const hitTestGearId = (sx: number, sy: number): string | null => {
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const world = worldRef.current;
+    const entities = new EntityIndex(world);
+    for (const g of [...world.gears].reverse()) {
+      const shape = getGearShape(g, entities);
+      if (!shape) continue;
+      const toScreen = (p: Vec2) => worldToScreen(p.x, p.y, cam, width, height);
+      if (shape.contact) {
+        const c = toScreen(shape.contact);
+        if (Math.hypot(sx - c.x, sy - c.y) <= 11) return g.id;
+        continue;
+      }
+      for (const [from, to] of shape.lines) {
+        const s1 = toScreen(from);
+        const s2 = toScreen(to);
+        if (distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 7) return g.id;
+      }
     }
     return null;
   };
@@ -644,6 +715,12 @@ export function CanvasView({
       if (selection?.kind === 'pulley' && selection.id === hitPulleyId) onSelect(null);
       return true;
     }
+    const hitSliderId = hitTestSliderId(sx, sy);
+    if (hitSliderId) {
+      world.sliders = world.sliders.filter((sl) => sl.id !== hitSliderId);
+      if (selection?.kind === 'slider' && selection.id === hitSliderId) onSelect(null);
+      return true;
+    }
     const hitTorsionId = hitTestTorsionId(sx, sy);
     if (hitTorsionId) {
       world.torsionSprings = world.torsionSprings.filter((ts) => ts.id !== hitTorsionId);
@@ -695,6 +772,56 @@ export function CanvasView({
     onWorldMutated();
   };
 
+  const newId = (prefix: string) =>
+    `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const addSlider = (end: LinkEnd, start: Vec2, target: Vec2) => {
+    const world = worldRef.current;
+    const dx = target.x - start.x;
+    const dy = target.y - start.y;
+    const body = end.local ? world.bodies.find((b) => b.id === end.id) : undefined;
+    const slider: Slider = {
+      id: newId('sl'),
+      targetId: end.id,
+      targetLocal: end.local,
+      x: start.x,
+      y: start.y,
+      angle: Math.hypot(dx, dy) >= MIN_DIRECTION_DRAG ? Math.atan2(dy, dx) : 0,
+      limitEnabled: false,
+      minOffset: -1,
+      maxOffset: 1,
+      lockRotation: body !== undefined,
+      restAngle: body?.angle ?? 0,
+    };
+    world.sliders.push(slider);
+    onSelect({ kind: 'slider', id: slider.id });
+    onWorldMutated();
+  };
+
+  const addGear = (bodyAId: string, bodyB: RigidBody | null) => {
+    const world = worldRef.current;
+    const bodyA = world.bodies.find((b) => b.id === bodyAId);
+    if (!bodyA || !bodyB || bodyB.id === bodyAId) return;
+    if (bodyA.shape.kind !== 'circle' || bodyB.shape.kind !== 'circle') return;
+    // 同じ組を二重につながない
+    world.gears = world.gears.filter(
+      (g) =>
+        !(
+          (g.bodyAId === bodyAId && g.bodyBId === bodyB.id) ||
+          (g.bodyAId === bodyB.id && g.bodyBId === bodyAId)
+        )
+    );
+    const gear: GearLink = {
+      id: newId('g'),
+      kind: areDiscsTouching(bodyA, bodyB) ? 'mesh' : 'belt',
+      bodyAId,
+      bodyBId: bodyB.id,
+    };
+    world.gears.push(gear);
+    onSelect({ kind: 'gear', id: gear.id });
+    onWorldMutated();
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const screen = getLocalScreen(e);
@@ -724,11 +851,11 @@ export function CanvasView({
         color:
           charge !== 0
             ? charge > 0
-              ? CHARGE_COLORS.positive
-              : CHARGE_COLORS.negative
+              ? INKS.positive
+              : INKS.negative
             : isFixed
-              ? '#94a3b8'
-              : PALETTE[world.particles.length % PALETTE.length],
+              ? INKS.steel
+              : OBJECT_COLORS[world.particles.length % OBJECT_COLORS.length],
         radius: isFixed && charge === 0 ? 6 : 10,
         trail: [],
       };
@@ -768,7 +895,7 @@ export function CanvasView({
         mass: 2.0,
         restitution: 0.3,
         friction: 0.2,
-        color: PALETTE[(world.particles.length + world.bodies.length) % PALETTE.length],
+        color: OBJECT_COLORS[(world.particles.length + world.bodies.length) % OBJECT_COLORS.length],
         kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 0 },
         trail: [],
       };
@@ -789,7 +916,7 @@ export function CanvasView({
         points: generateCurvePoints(spec),
         restitution: curveMode === 'rail' ? 0 : 0.2,
         friction: 0,
-        color: curveMode === 'rail' ? '#f472b6' : '#38bdf8',
+        color: curveMode === 'rail' ? INKS.magenta : INKS.blue,
       };
       world.curves.push(newCurve);
       onSelect({ kind: 'curve', id });
@@ -888,6 +1015,26 @@ export function CanvasView({
       return;
     }
 
+    if (activeTool === 'slider' || activeTool === 'gear') {
+      const isDisc = hitB?.shape.kind === 'circle';
+      const end =
+        activeTool === 'slider'
+          ? pickLinkEnd(hitP, hitB, worldPos)
+          : hitB && isDisc
+            ? { id: hitB.id, local: { x: 0, y: 0 } }
+            : null;
+      const anchor = end && new EntityIndex(world).anchor(end.id, end.local);
+      if (end && anchor) {
+        jointDraggingRef.current = {
+          type: activeTool,
+          end,
+          startWorld: { x: anchor.x, y: anchor.y },
+          currentWorld: worldPos,
+        };
+      }
+      return;
+    }
+
     if (activeTool === 'thruster') {
       if (hitP) {
         thrusterConnectingRef.current = {
@@ -920,6 +1067,13 @@ export function CanvasView({
       if (hitHinge) {
         world.hinges = world.hinges.filter((h) => h.id !== hitHinge);
         if (selection?.kind === 'hinge' && selection.id === hitHinge) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      const hitGear = hitTestGearId(screen.x, screen.y);
+      if (hitGear) {
+        world.gears = world.gears.filter((g) => g.id !== hitGear);
+        if (selection?.kind === 'gear' && selection.id === hitGear) onSelect(null);
         onWorldMutated();
         return;
       }
@@ -987,6 +1141,12 @@ export function CanvasView({
       return;
     }
 
+    const hitGearId = hitTestGearId(screen.x, screen.y);
+    if (hitGearId) {
+      onSelect({ kind: 'gear', id: hitGearId });
+      return;
+    }
+
     const hitThrusterId = hitTestThrusterId(screen.x, screen.y);
     if (hitThrusterId) {
       onSelect({ kind: 'thruster', id: hitThrusterId });
@@ -1028,6 +1188,12 @@ export function CanvasView({
     const hitPulleyId = hitTestPulleyId(screen.x, screen.y);
     if (hitPulleyId) {
       onSelect({ kind: 'pulley', id: hitPulleyId });
+      return;
+    }
+
+    const hitSliderId = hitTestSliderId(screen.x, screen.y);
+    if (hitSliderId) {
+      onSelect({ kind: 'slider', id: hitSliderId });
       return;
     }
 
@@ -1089,6 +1255,11 @@ export function CanvasView({
       return;
     }
 
+    if (jointDraggingRef.current) {
+      jointDraggingRef.current.currentWorld = worldPos;
+      return;
+    }
+
     if (fieldDrawingRef.current) {
       applyFieldDrag(worldPos);
       return;
@@ -1122,7 +1293,7 @@ export function CanvasView({
 
       if (!isPlaying) {
         p.trail = [];
-        refitLinkLengths(world, 'particle', p.id);
+        refitConnections(world, 'particle', p.id);
         onWorldMutated();
       }
       return;
@@ -1141,7 +1312,7 @@ export function CanvasView({
         b.angle += normalizedDelta;
         dragB.prevPointerAngle = curAngle;
         b.trail = [];
-        refitLinkLengths(world, 'body', b.id);
+        refitConnections(world, 'body', b.id);
         onWorldMutated();
       } else {
         dragB.vx = (worldPos.x - dragB.lastWorld.x) * 45;
@@ -1153,7 +1324,7 @@ export function CanvasView({
 
         if (!isPlaying) {
           b.trail = [];
-          refitLinkLengths(world, 'body', b.id);
+          refitConnections(world, 'body', b.id);
           onWorldMutated();
         }
       }
@@ -1247,6 +1418,13 @@ export function CanvasView({
       }
     }
 
+    if (jointDraggingRef.current) {
+      const { type, end, startWorld } = jointDraggingRef.current;
+      jointDraggingRef.current = null;
+      if (type === 'slider') addSlider(end, startWorld, worldPos);
+      else addGear(end.id, hitTestBody(worldPos.x, worldPos.y));
+    }
+
     if (thrusterConnectingRef.current) {
       const info = thrusterConnectingRef.current;
       thrusterConnectingRef.current = null;
@@ -1290,7 +1468,7 @@ export function CanvasView({
           y2: worldPos.y,
           restitution: 0.5,
           friction: 0.05,
-          color: '#94a3b8',
+          color: INKS.steel,
         });
         onSelect({ kind: 'wall', id });
         onWorldMutated();
@@ -1360,7 +1538,7 @@ export function CanvasView({
       : null;
 
   return (
-    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-[#08090d]">
+    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-paper">
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
@@ -1376,88 +1554,39 @@ export function CanvasView({
       />
 
       {activeTool === 'curve' && (
-        <div className="absolute top-3 left-1/2 flex -translate-x-1/2 w-max max-w-[calc(100%-1.5rem)] flex-wrap justify-center items-center gap-2 rounded-xl border border-white/15 bg-slate-900/90 px-3 py-1.5 text-xs shadow-xl backdrop-blur-md">
-          <div className="flex items-center gap-1">
-            {CURVE_KIND_META.map((item) => (
-              <button
-                key={item.kind}
-                type="button"
-                onClick={() => setCurveKind(item.kind)}
-                className={`rounded px-2 py-0.5 whitespace-nowrap text-[11px] font-medium transition ${
-                  curveKind === item.kind
-                    ? 'bg-sky-500 text-slate-950'
-                    : 'text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="h-4 w-px bg-white/15" />
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setCurveMode('ramp')}
-              className={`rounded px-2 py-0.5 whitespace-nowrap text-[11px] font-medium transition ${
-                curveMode === 'ramp'
-                  ? 'bg-cyan-400 text-slate-950'
-                  : 'text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              台 (片面)
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurveMode('rail')}
-              className={`rounded px-2 py-0.5 whitespace-nowrap text-[11px] font-medium transition ${
-                curveMode === 'rail'
-                  ? 'bg-pink-400 text-slate-950'
-                  : 'text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              レール (拘束)
-            </button>
-          </div>
+        <div className="absolute top-3 left-1/2 flex w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap justify-center gap-2">
+          <Segmented
+            options={CURVE_KIND_META.map(({ kind, label }) => ({ value: kind, label }))}
+            value={curveKind}
+            onChange={setCurveKind}
+          />
+          <Segmented options={CURVE_MODE_OPTIONS} value={curveMode} onChange={setCurveMode} />
         </div>
       )}
 
       {guideText && (
-        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full border border-sky-400/40 bg-slate-900/90 px-4 py-1 text-xs font-medium text-sky-300 shadow-lg backdrop-blur-sm">
+        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 bg-ink px-3 py-1.5 text-xs whitespace-nowrap text-paper">
           {guideText}
         </div>
       )}
 
       {hasManualThruster && (
-        <div className="absolute right-3 bottom-3 flex items-center gap-2">
-          <button
-            type="button"
-            onPointerDown={() => toggleManualThrusters(true)}
-            onPointerUp={() => toggleManualThrusters(false)}
-            onPointerLeave={() => {
-              if (manualThrusterHold) toggleManualThrusters(false);
-            }}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-lg transition ${
-              manualThrusterHold
-                ? 'border-sky-300 bg-sky-500 text-slate-950 shadow-[0_0_16px_rgba(56,189,248,0.6)]'
-                : 'border-sky-400/40 bg-slate-900/85 text-sky-300 hover:bg-slate-800'
-            }`}
-          >
-            🚀 手動噴射 (長押し / Tキー)
-          </button>
-        </div>
+        <button
+          type="button"
+          onPointerDown={() => toggleManualThrusters(true)}
+          onPointerUp={() => toggleManualThrusters(false)}
+          onPointerLeave={() => {
+            if (manualThrusterHold) toggleManualThrusters(false);
+          }}
+          className={`absolute right-3 bottom-3 border px-3 py-2 text-xs font-bold ${
+            manualThrusterHold
+              ? 'border-signal bg-signal text-paper'
+              : 'border-ink bg-paper hover:bg-hover'
+          }`}
+        >
+          押している間だけ噴射（T キー）
+        </button>
       )}
-
-      <div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-1.5rem)] rounded-md border border-white/10 bg-black/60 px-3 py-1.5 backdrop-blur-sm">
-        <div className="text-xs text-slate-200">
-          <span className="mr-2 font-semibold text-sky-300">{getToolMeta(activeTool).label}</span>
-          {getToolMeta(activeTool).hint}
-        </div>
-        <div className="mt-0.5 text-[10px] text-slate-500">
-          ホイール: 拡大/縮小 ｜ Space: 再生/停止 ｜ 空白ドラッグ: 視点移動
-        </div>
-      </div>
     </div>
   );
 }

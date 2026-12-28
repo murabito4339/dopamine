@@ -1,12 +1,13 @@
+import { breakOverloadedLinks } from './breakage';
 import { getParticlePhysicalRadius, resolveAllCollisions } from './collision';
 import { buildPointConstraints, solvePointConstraint } from './constraints';
 import { accumulateForces, ForceBuffer } from './forces';
+import { JointSolver } from './joints';
 import { EntityIndex } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
 import type { Particle, TrailPoint, Vec2, WorldState } from './types';
 
 const CONSTRAINT_ITERATIONS = 6;
-const HINGE_ITERATIONS = 8;
 const RESTING_VELOCITY_THRESHOLD = 0.22;
 
 function closestPointOnSegment(
@@ -209,7 +210,7 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
   const dt = Math.min(Math.max(rawDt, 0), 1 / 30);
   if (dt <= 0) return;
 
-  const { particles, bodies, hinges, walls, curves, settings } = world;
+  const { particles, bodies, walls, curves, settings } = world;
   const substeps = Math.max(1, Math.floor(settings.substeps));
   const subDt = dt / substeps;
 
@@ -220,10 +221,15 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
     b.motionType === 'dynamic' && b.mass > 0 ? 1 / computeBodyInertia(b.shape, b.mass) : 0
   );
 
+  const joints = new JointSolver(world, entities, invInertias);
+  const rotationLocks = world.sliders.flatMap(({ lockRotation, targetLocal, targetId, restAngle }) => {
+    const body = lockRotation && targetLocal ? entities.body(targetId) : null;
+    return body?.motionType === 'dynamic' ? [{ body, restAngle }] : [];
+  });
+
   // 拘束を解く前の位置（拘束による速度変化の計算用）
   const predParticles = new Float64Array(particles.length * 2);
   const predBodies = new Float64Array(bodies.length * 3);
-  const motorImpulses = new Float64Array(hinges.length);
 
   for (let step = 0; step < substeps; step++) {
     const simTime = world.time + step * subDt;
@@ -290,10 +296,11 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
       predBodies[i * 3 + 2] = b.angle;
     }
 
-    // 4. 棒・紐・滑車の拘束 (constraints.ts)
+    // 4. 棒・紐・滑車・スライダーの拘束 (constraints.ts)
     if (constraints.length > 0) {
       for (let iter = 0; iter < CONSTRAINT_ITERATIONS; iter++) {
         for (const c of constraints) solvePointConstraint(c);
+        for (const { body, restAngle } of rotationLocks) body.angle = restAngle;
       }
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
@@ -313,104 +320,8 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
     // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
     resolveAllCollisions(world);
 
-    // 6. 回転ジョイント＋モーター
-    if (hinges.length > 0) {
-      motorImpulses.fill(0);
-
-      for (let iter = 0; iter < HINGE_ITERATIONS; iter++) {
-        for (let hi = 0; hi < hinges.length; hi++) {
-          const h = hinges[hi];
-          const bA = entities.body(h.bodyAId);
-          if (!bA) continue;
-          const bB = h.bodyBId ? entities.body(h.bodyBId) : null;
-          if (h.bodyBId && !bB) continue;
-
-          const dynA = bA.motionType === 'dynamic' && bA.mass > 0;
-          const dynB = bB !== null && bB.motionType === 'dynamic' && bB.mass > 0;
-          const invMA = dynA ? 1 / bA.mass : 0;
-          const invMB = dynB && bB ? 1 / bB.mass : 0;
-          const invIA = dynA ? 1 / computeBodyInertia(bA.shape, bA.mass) : 0;
-          const invIB = dynB && bB ? 1 / computeBodyInertia(bB.shape, bB.mass) : 0;
-          if (invMA === 0 && invMB === 0 && invIA === 0 && invIB === 0) continue;
-
-          if (h.motorEnabled) {
-            const kRot = invIA + invIB;
-            if (kRot > 0) {
-              const relOmega = bB ? bB.omega - bA.omega : bA.omega;
-              const dLambda = (h.motorSpeed - relOmega) / kRot;
-              const maxImp = Math.max(0, h.maxMotorTorque) * subDt;
-              const prevImp = motorImpulses[hi];
-              const nextImp = Math.max(-maxImp, Math.min(maxImp, prevImp + dLambda));
-              const applied = nextImp - prevImp;
-              motorImpulses[hi] = nextImp;
-
-              if (bB) {
-                bA.omega -= applied * invIA;
-                bB.omega += applied * invIB;
-              } else {
-                bA.omega += applied * invIA;
-              }
-            }
-          }
-
-          const cosA = Math.cos(bA.angle);
-          const sinA = Math.sin(bA.angle);
-          const rAx = h.localAnchorA.x * cosA - h.localAnchorA.y * sinA;
-          const rAy = h.localAnchorA.x * sinA + h.localAnchorA.y * cosA;
-
-          let rBx = 0;
-          let rBy = 0;
-          let pBx = h.localAnchorB.x;
-          let pBy = h.localAnchorB.y;
-          let vBx = 0;
-          let vBy = 0;
-
-          if (bB) {
-            const cosB = Math.cos(bB.angle);
-            const sinB = Math.sin(bB.angle);
-            rBx = h.localAnchorB.x * cosB - h.localAnchorB.y * sinB;
-            rBy = h.localAnchorB.x * sinB + h.localAnchorB.y * cosB;
-            pBx = bB.x + rBx;
-            pBy = bB.y + rBy;
-            vBx = bB.vx - bB.omega * rBy;
-            vBy = bB.vy + bB.omega * rBx;
-          }
-
-          const pAx = bA.x + rAx;
-          const pAy = bA.y + rAy;
-          const vAx = bA.vx - bA.omega * rAy;
-          const vAy = bA.vy + bA.omega * rAx;
-
-          const errX = pBx - pAx;
-          const errY = pBy - pAy;
-          const biasX = (0.28 / subDt) * errX;
-          const biasY = (0.28 / subDt) * errY;
-
-          const cDotX = vBx - vAx + biasX;
-          const cDotY = vBy - vAy + biasY;
-
-          const k00 = invMA + invMB + invIA * rAy * rAy + invIB * rBy * rBy;
-          const k01 = -invIA * rAx * rAy - invIB * rBx * rBy;
-          const k11 = invMA + invMB + invIA * rAx * rAx + invIB * rBx * rBx;
-          const det = k00 * k11 - k01 * k01;
-
-          if (Math.abs(det) > 1e-12) {
-            const jx = -(k11 * cDotX - k01 * cDotY) / det;
-            const jy = -(-k01 * cDotX + k00 * cDotY) / det;
-
-            bA.vx -= jx * invMA;
-            bA.vy -= jy * invMA;
-            bA.omega -= (rAx * jy - rAy * jx) * invIA;
-
-            if (bB) {
-              bB.vx += jx * invMB;
-              bB.vy += jy * invMB;
-              bB.omega += (rBx * jy - rBy * jx) * invIB;
-            }
-          }
-        }
-      }
-    }
+    // 6. 回転ジョイント・スライダー・歯車 (joints.ts)
+    joints.solve(subDt);
 
     // 7. 質点と壁・有名曲線台（片面接触）、レール拘束（両側ビーズ拘束）
     if (walls.length > 0 || curves.length > 0) {
@@ -467,6 +378,8 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
       }
     }
   }
+
+  breakOverloadedLinks(world, entities, constraints, joints, dt, subDt);
 
   world.time += dt;
   const isRotating = settings.frame.kind === 'rotating';
