@@ -1,7 +1,13 @@
 import { getToolMeta, type ToolType } from './tools';
+import { Segmented } from './ui';
+
+const SPEEDS = [0.25, 0.5, 1, 2, 4].map((v) => ({ value: String(v), label: `${v}×` }));
 
 interface TransportBarProps {
   isPlaying: boolean;
+  /** 再生の速さ。1 が実際の時間どおり */
+  speed: number;
+  onChangeSpeed: (speed: number) => void;
   time: number;
   activeTool: ToolType;
   onTogglePlay: () => void;
@@ -12,6 +18,8 @@ interface TransportBarProps {
 /** キャンバスの下: 再生の操作、時刻、いま選んでいるツールの使い方 */
 export function TransportBar({
   isPlaying,
+  speed,
+  onChangeSpeed,
   time,
   activeTool,
   onTogglePlay,
@@ -56,13 +64,21 @@ export function TransportBar({
         </button>
       </div>
 
+      <div role="group" aria-label="再生の速さ" title="再生の速さ">
+        <Segmented
+          options={SPEEDS}
+          value={String(speed)}
+          onChange={(v) => onChangeSpeed(Number(v))}
+        />
+      </div>
+
       <output className="text-[13px] whitespace-nowrap">
         t = {time.toFixed(2).padStart(5, '\u2007')} s
       </output>
 
       <p
         title="ホイールで拡大・縮小、何もない所をドラッグで視点を移動"
-        className="w-full min-w-0 text-[11px] leading-snug text-ink-soft lg:w-auto lg:flex-1"
+        className="w-full min-w-0 text-[11px] leading-snug text-ink-soft 2xl:w-auto 2xl:flex-1"
       >
         <b className="mr-1.5 text-ink">{tool.label}</b>
         {tool.hint}

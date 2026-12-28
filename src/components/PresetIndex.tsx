@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { PRESET_FIELDS, type PresetMeta } from '../engine/presets';
 
 interface PresetIndexProps {
-  presets: PresetMeta[];
+  presets: readonly PresetMeta[];
   currentPresetId: string | null;
   title: string;
   onSelect: (id: string) => void;

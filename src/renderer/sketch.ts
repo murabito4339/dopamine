@@ -155,3 +155,17 @@ export function hatchShape(
   ctx.stroke();
   ctx.restore();
 }
+
+/** 線と重なっても読めるように、紙の色で縁取った文字 */
+export function drawHaloText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number
+): void {
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = PAPER;
+  ctx.strokeText(text, x, y);
+  ctx.fillText(text, x, y);
+}

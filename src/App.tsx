@@ -44,6 +44,7 @@ export default function App() {
   const cameraRef = useRef<Camera>({ x: 0, y: 0.3, pixelsPerMeter: 130 });
 
   const [isPlaying, setIsPlaying] = useState(true);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [activeTool, setActiveTool] = useState<ToolType>('select');
   const [selection, setSelection] = useState<Selection>(null);
   const [rightTab, setRightTab] = useState<'math' | 'analysis' | 'inspector'>('math');
@@ -55,6 +56,7 @@ export default function App() {
     showForces: false,
     showLabels: true,
     showFields: true,
+    showCurrent: true,
   });
 
   const [analysis, setAnalysis] = useState<WorldAnalysis>(() => analyzeWorld(worldRef.current));
@@ -307,6 +309,7 @@ export default function App() {
               recorder={recorder}
               cameraRef={cameraRef}
               isPlaying={isPlaying}
+              playbackSpeed={playbackSpeed}
               activeTool={activeTool}
               selection={selection}
               onSelect={(sel) => {
@@ -331,6 +334,8 @@ export default function App() {
           </div>
           <TransportBar
             isPlaying={isPlaying}
+            speed={playbackSpeed}
+            onChangeSpeed={setPlaybackSpeed}
             time={simTime}
             activeTool={activeTool}
             onTogglePlay={() => setIsPlaying((p) => !p)}

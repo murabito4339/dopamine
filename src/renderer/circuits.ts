@@ -1,16 +1,86 @@
 import { conductorCoupling, readCircuit } from '../engine/circuits';
-import type { Anchor, EntityIndex } from '../engine/links';
+import { EntityIndex, type Anchor } from '../engine/links';
 import { INKS } from '../engine/palette';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import type { Circuit, Conductor, RigidBody, Vec2, WorldState } from '../engine/types';
 import { worldToScreen, type Camera } from './camera';
-import { INK, INK_SOFT, LABEL_FONT, PAPER, strokePath } from './sketch';
+import { drawHaloText, INK, INK_SOFT, LABEL_FONT, PAPER, strokePath } from './sketch';
 
 /** 回路図と、磁場の中を動く導線を描く */
 
 const COIL_COLOR = INKS.ochre;
 /** 部品の記号の半分の長さ (px) */
 const PART = 11;
+
+const FLOW_COLOR = INKS.blue;
+/** 電流を表す点の間隔 (px) */
+const FLOW_SPACING = 24;
+/** 点の速さの上限 (px/s) と、その半分の速さになる電流 (A) */
+const FLOW_MAX_SPEED = 240;
+const FLOW_HALF_CURRENT = 1.5;
+/** 1 コマで点が進む距離の上限 (px)。間隔の半分に近づくと、逆向きに動いて見える */
+const FLOW_MAX_SHIFT = FLOW_SPACING * 0.35;
+
+/**
+ * 電流の向きに動く点の、進んだ距離。電流が大きいほど速く進む。
+ * ワールドの時刻で進めるので、停止中は止まり、倍速では速くなる。
+ */
+export class CurrentFlow {
+  private shifts = new Map<string, number>();
+  private world: WorldState | null = null;
+  private time = 0;
+
+  update(world: WorldState): void {
+    const dt = world.time - this.time;
+    if (world !== this.world || dt < 0) this.shifts.clear();
+    else if (dt > 0 && world.circuits.length > 0) {
+      const entities = new EntityIndex(world);
+      for (const circuit of world.circuits) {
+        const { current } = readCircuit(world, entities, circuit);
+        const speed = (FLOW_MAX_SPEED * current) / (Math.abs(current) + FLOW_HALF_CURRENT);
+        const shift = clamp(speed * dt, -FLOW_MAX_SHIFT, FLOW_MAX_SHIFT);
+        this.shifts.set(circuit.id, (this.get(circuit.id) + shift) % FLOW_SPACING);
+      }
+    }
+    this.world = world;
+    this.time = world.time;
+  }
+
+  get(circuitId: string): number {
+    return this.shifts.get(circuitId) ?? 0;
+  }
+}
+
+/**
+ * 折れ線に沿って点を並べる。points[fixedIndex] から測った位置に置くので、
+ * 導線が動いて線の長さが変わっても、点の速さは変わらない
+ */
+function drawFlow(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Vec2[],
+  fixedIndex: number,
+  shift: number
+): void {
+  const arcs = [0];
+  for (let i = 1; i < points.length; i++) {
+    arcs.push(arcs[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
+  }
+  const first = (arcs[fixedIndex] + shift) % FLOW_SPACING;
+  let s = first < 0 ? first + FLOW_SPACING : first;
+  ctx.fillStyle = FLOW_COLOR;
+  ctx.strokeStyle = PAPER;
+  ctx.lineWidth = 2;
+  for (let i = 1; i < points.length; i++) {
+    const [a, b] = [points[i - 1], points[i]];
+    for (; s < arcs[i]; s += FLOW_SPACING) {
+      const t = (s - arcs[i - 1]) / (arcs[i] - arcs[i - 1]);
+      ctx.beginPath();
+      ctx.arc(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fill();
+    }
+  }
+}
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
@@ -109,14 +179,6 @@ function drawConductor(
   const side = Math.abs(edge(1, 0).x - middle) <= Math.abs(edge(-1, 0).x - middle) ? 1 : -1;
   const layer = Math.max(0.5, (turns - 1) / 2);
   return [edge(side, -layer), edge(side, layer)];
-}
-
-/** 線と重なっても読めるように、紙の色で縁取った文字 */
-function drawHaloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number): void {
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = PAPER;
-  ctx.strokeText(text, x, y);
-  ctx.fillText(text, x, y);
 }
 
 function drawArrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, up: boolean): void {
@@ -241,6 +303,8 @@ export function drawCircuits(
   world: WorldState,
   entities: EntityIndex,
   selectedId: string | null | undefined,
+  /** 電流の流れ。描かないときは null */
+  flow: CurrentFlow | null,
   cam: Camera,
   width: number,
   height: number
@@ -288,6 +352,23 @@ export function drawCircuits(
       from = end;
     }
     strokePath(ctx, [from, corners.end], wires.length === 0 ? INK : INK_SOFT, line);
+
+    if (flow && circuit.closed) {
+      const shift = flow.get(circuit.id);
+      const firstStart = wires.length > 0 ? wires[0][0] : corners.end;
+      const lastEnd = wires.length > 0 ? wires[wires.length - 1][1] : corners.end;
+      // 部品の記号が点を隠すように、記号より先に描く
+      drawFlow(
+        ctx,
+        [lastEnd, corners.end, { x: endX, y: partsY }, { x: startX, y: partsY }, corners.start, firstStart],
+        1,
+        shift
+      );
+      wires.forEach(([start, end], i) => {
+        drawFlow(ctx, [start, end], 0, shift);
+        if (i > 0) drawFlow(ctx, [wires[i - 1][1], start], 0, shift);
+      });
+    }
 
     drawSource(ctx, circuit, startX, middle, !isBelow);
     drawSwitch(ctx, endX, middle, circuit.closed, isMirrored ? -1 : 1);

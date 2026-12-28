@@ -47,12 +47,14 @@ import type {
   Slider,
 } from '../engine/types';
 import {
+  CurrentFlow,
   drawWorld,
   getCircuitFrame,
   getGearShape,
   getSliderRail,
   getViewRotation,
   screenToWorld,
+  VELOCITY_ARROW_SCALE,
   worldToScreen,
   type Camera,
 } from '../renderer/drawWorld';
@@ -81,6 +83,7 @@ interface CanvasViewProps {
   recorder: RunRecorder;
   cameraRef: MutableRefObject<Camera>;
   isPlaying: boolean;
+  playbackSpeed: number;
   activeTool: ToolType;
   selection: Selection;
   onSelect: (sel: Selection) => void;
@@ -91,6 +94,7 @@ interface CanvasViewProps {
     showForces: boolean;
     showLabels: boolean;
     showFields: boolean;
+    showCurrent: boolean;
   };
   onWorldMutated: () => void;
 }
@@ -121,6 +125,9 @@ const PARTICLE_TOOLS: Partial<Record<ToolType, { isFixed: boolean; charge: numbe
   'charge-fixed-positive': { isFixed: true, charge: 1 },
   'charge-fixed-negative': { isFixed: true, charge: -1 },
 };
+
+/** 速度ツールで、これより短いドラッグは「クリック」とみなして止める (px) */
+const AIM_CLICK_PX = 6;
 
 /** これより短いドラッグは、向きの指定がないものとして扱う (m) */
 const MIN_DIRECTION_DRAG = 0.08;
@@ -171,6 +178,7 @@ export function CanvasView({
   recorder,
   cameraRef,
   isPlaying,
+  playbackSpeed,
   activeTool,
   selection,
   onSelect,
@@ -203,6 +211,11 @@ export function CanvasView({
     vy: number;
     prevPointerAngle: number;
   } | null>(null);
+
+  /** 速度ツールでねらっている物体。放すまで時間を止める */
+  const aimingRef = useRef<{ kind: 'particle' | 'body'; id: string; startScreen: Vec2 } | null>(
+    null
+  );
 
   const panningRef = useRef<{ startScreen: Vec2; startCam: Vec2 } | null>(null);
   const connectingRef = useRef<{
@@ -261,6 +274,7 @@ export function CanvasView({
 
   const latestRef = useRef({
     isPlaying,
+    playbackSpeed,
     activeTool,
     selection,
     renderFlags,
@@ -269,6 +283,7 @@ export function CanvasView({
   });
   latestRef.current = {
     isPlaying,
+    playbackSpeed,
     activeTool,
     selection,
     renderFlags,
@@ -283,6 +298,7 @@ export function CanvasView({
     fieldDrawingRef.current = null;
     jointDraggingRef.current = null;
     gasBoxDrawingRef.current = null;
+    aimingRef.current = null;
     setChainCount(0);
 
     if (activeTool === 'select') setCursorClass('cursor-grab');
@@ -349,6 +365,7 @@ export function CanvasView({
     let rafId = 0;
     let lastTime = performance.now();
     const forceScale = new ForceScale();
+    const currentFlow = new CurrentFlow();
     let scaledWorld: WorldState | null = null;
 
     const loop = (now: number) => {
@@ -365,8 +382,8 @@ export function CanvasView({
         curveMode: cMode,
       } = latestRef.current;
 
-      if (playing) {
-        recorder.step(world, dt);
+      if (playing && !aimingRef.current) {
+        recorder.advance(world, dt, latestRef.current.playbackSpeed);
 
         const dragP = draggingParticleRef.current;
         if (dragP) {
@@ -462,12 +479,16 @@ export function CanvasView({
           scaledWorld = world;
           forceScale.reset();
         }
+        currentFlow.update(world);
         const forces = flags.showForces ? recorder.getForces() : [];
 
         ctx.save();
         ctx.scale(dpr, dpr);
         drawWorld(ctx, world, cameraRef.current, width, height, {
           ...flags,
+          showVectors: flags.showVectors || tool === 'velocity',
+          aimedId: aimingRef.current?.id ?? null,
+          currentFlow: flags.showCurrent ? currentFlow : null,
           forces,
           pixelsPerNewton: forceScale.update(forces, sel?.id ?? null),
           selectedParticleId: sel?.kind === 'particle' ? sel.id : null,
@@ -851,6 +872,35 @@ export function CanvasView({
     onWorldMutated();
   };
 
+  /**
+   * 速度ツール: 速度の矢印の先がポインターに来るように、速度を決める。
+   * 押した所からほとんど動いていなければ 0 にする
+   */
+  const aimVelocity = (screen: Vec2, worldPos: Vec2) => {
+    const aim = aimingRef.current;
+    if (!aim) return;
+    const world = worldRef.current;
+    const target = (aim.kind === 'particle' ? world.particles : world.bodies).find(
+      (o) => o.id === aim.id
+    );
+    if (!target) return;
+    const isClick =
+      Math.hypot(screen.x - aim.startScreen.x, screen.y - aim.startScreen.y) < AIM_CLICK_PX;
+    const seen = (distance: number) =>
+      isClick ? 0 : Math.round((distance / VELOCITY_ARROW_SCALE) * 10) / 10;
+    // 回転系を慣性系から見ているときは、見えている速度から、系の回転の分を除く
+    const { frame } = world.settings;
+    const omega = frame.kind === 'rotating' && frame.viewFromInertial ? frame.omega : 0;
+    target.vx = seen(worldPos.x - target.x) + omega * target.y;
+    target.vy = seen(worldPos.y - target.y) - omega * target.x;
+    if ('motionType' in target && target.motionType === 'kinematic') {
+      target.kinematic ??= { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 0 };
+      target.kinematic.vx = target.vx;
+      target.kinematic.vy = target.vy;
+    }
+    onWorldMutated();
+  };
+
   const newId = (prefix: string) =>
     `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
@@ -958,6 +1008,13 @@ export function CanvasView({
     onWorldMutated();
   };
 
+  const startPanning = (screen: Vec2) => {
+    panningRef.current = {
+      startScreen: screen,
+      startCam: { x: cameraRef.current.x, y: cameraRef.current.y },
+    };
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const screen = getLocalScreen(e);
@@ -966,6 +1023,19 @@ export function CanvasView({
     const hitP = hitTestParticle(screen.x, screen.y);
     const hitB = hitP ? null : hitTestBody(worldPos.x, worldPos.y);
     const world = worldRef.current;
+
+    if (activeTool === 'velocity') {
+      if (hitP) onSelect({ kind: 'particle', id: hitP.id });
+      else if (hitB) onSelect({ kind: 'body', id: hitB.id });
+      if (hitP && !hitP.isFixed) {
+        aimingRef.current = { kind: 'particle', id: hitP.id, startScreen: screen };
+      } else if (hitB && hitB.motionType !== 'static') {
+        aimingRef.current = { kind: 'body', id: hitB.id, startScreen: screen };
+      } else if (!hitP && !hitB) {
+        startPanning(screen);
+      }
+      return;
+    }
 
     const particleTool = PARTICLE_TOOLS[activeTool];
     if (particleTool) {
@@ -1410,10 +1480,7 @@ export function CanvasView({
     }
 
     onSelect(null);
-    panningRef.current = {
-      startScreen: screen,
-      startCam: { x: cameraRef.current.x, y: cameraRef.current.y },
-    };
+    startPanning(screen);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1428,6 +1495,15 @@ export function CanvasView({
     const hitB = hitP ? null : hitTestBody(worldPos.x, worldPos.y);
     hoveredParticleIdRef.current = hitP ? hitP.id : null;
     hoveredBodyIdRef.current = hitB ? hitB.id : null;
+
+    if (aimingRef.current) {
+      aimVelocity(screen, worldPos);
+      return;
+    }
+    if (activeTool === 'velocity') {
+      const isStill = hitP?.isFixed || hitB?.motionType === 'static';
+      setCursorClass(isStill ? 'cursor-not-allowed' : 'cursor-crosshair');
+    }
 
     if (connectingRef.current) {
       connectingRef.current.currentWorld = worldPos;
@@ -1556,6 +1632,11 @@ export function CanvasView({
     const { width, height } = sizeRef.current;
     const worldPos = screenToWorld(screen.x, screen.y, cameraRef.current, width, height);
     const world = worldRef.current;
+
+    if (aimingRef.current) {
+      aimVelocity(screen, worldPos);
+      aimingRef.current = null;
+    }
 
     if (connectingRef.current) {
       const hitP = hitTestParticle(screen.x, screen.y);

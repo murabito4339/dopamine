@@ -110,6 +110,16 @@ export class RunRecorder {
     this.forces = probe.readForces();
   }
 
+  /**
+   * 画面の 1 コマ分、speed 倍の速さで進める。
+   * 速めるときは刻みを粗くせず、回数を増やす。粗くすると計算の誤差が増える
+   */
+  advance(world: WorldState, dt: number, speed: number): void {
+    const steps = Math.max(1, Math.ceil(speed));
+    const stepDt = (Math.min(dt, MAX_FRAME_SECONDS) * speed) / steps;
+    for (let i = 0; i < steps; i++) this.step(world, stepDt);
+  }
+
   /** ワールドを進めて記録する */
   step(world: WorldState, dt: number): void {
     if (dt <= 0) return;

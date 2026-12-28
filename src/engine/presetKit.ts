@@ -1,0 +1,309 @@
+import { createCircuit } from './circuits';
+import { createFieldSettings } from './fieldSettings';
+import { hueInk, INKS } from './palette';
+import type {
+  BodyShape,
+  Circuit,
+  Conductor,
+  FieldSettings,
+  GasBox,
+  HingeJoint,
+  Particle,
+  RigidBody,
+  Rod,
+  Spring,
+  Vec2,
+  WallCurve,
+  WallLine,
+  WorldSettings,
+  WorldState,
+} from './types';
+
+/**
+ * プリセットを組み立てるための道具。presetGallery/ の各ファイルが使う。
+ * 足し方と、間違えやすい点は PRESETS.md にまとめてある。
+ */
+
+export { createCircuit } from './circuits';
+export { pulleyPath } from './constraints';
+export { generateCurvePoints } from './curveUtils';
+export { createFieldSettings } from './fieldSettings';
+export { addGasParticles, createGasBox } from './gas';
+export { localToWorld } from './links';
+export { hueInk, INKS };
+
+/** 目次の大見出し。左のツールと同じ分野分けで、この順に並ぶ */
+export const PRESET_FIELD_TITLES = ['力学', '電磁気学', '熱・統計', '座標系'] as const;
+export type PresetFieldTitle = (typeof PRESET_FIELD_TITLES)[number];
+
+export interface PresetCamera {
+  x: number;
+  y: number;
+  pixelsPerMeter: number;
+}
+
+export interface PresetEntry {
+  /** ほかのプリセットと重ならない名前 */
+  id: string;
+  name: string;
+  description: string;
+  /** 省略時は標準の視点 */
+  camera?: PresetCamera;
+  build: () => WorldState;
+}
+
+/** presetGallery/ の 1 ファイル分 */
+export interface PresetFile {
+  field: PresetFieldTitle;
+  /** 目次の小見出し。同じ名前のファイルは、1 つの見出しにまとまる */
+  category: string;
+  presets: PresetEntry[];
+}
+
+/** ファイルの中身の型を確かめるための関数。これを export default する */
+export const definePresets = (file: PresetFile): PresetFile => file;
+
+export const SKY = INKS.blue;
+export const PINK = INKS.magenta;
+export const GREEN = INKS.green;
+export const AMBER = INKS.ochre;
+export const VIOLET = INKS.purple;
+export const ROSE = INKS.brown;
+export const SLATE = INKS.slate;
+export const PALE = INKS.silver;
+export const COLORS = [SKY, PINK, GREEN, AMBER, VIOLET, ROSE];
+
+export const G0 = 9.8;
+
+/** 質点の見た目の半径 (px) → 物理半径 (m) */
+export const PX = 1 / 130;
+
+const DEFAULT_SETTINGS: Omit<WorldSettings, keyof FieldSettings> = {
+  gravityY: G0,
+  gravityEnabled: true,
+  universalGravitationEnabled: false,
+  G: 1.0,
+  airDrag: 0,
+  substeps: 20,
+  maxTrailLength: 220,
+  particleCollisionsEnabled: false,
+  particleRestitution: 0.9,
+  particleFriction: 0.05,
+};
+
+type WorldParts = Partial<Omit<WorldState, 'settings' | 'time'>> & {
+  settings?: Partial<WorldSettings>;
+};
+
+/** 省略した要素を補う。ラベルは書いたままにする */
+export function bareWorld({ settings, ...parts }: WorldParts): WorldState {
+  return {
+    time: 0,
+    particles: [],
+    bodies: [],
+    springs: [],
+    rods: [],
+    ropes: [],
+    pulleys: [],
+    torsionSprings: [],
+    hinges: [],
+    sliders: [],
+    gears: [],
+    thrusters: [],
+    walls: [],
+    curves: [],
+    gasBoxes: [],
+    circuits: [],
+    ...parts,
+    settings: { ...DEFAULT_SETTINGS, ...createFieldSettings(), ...settings },
+  };
+}
+
+/** 省略した要素を補い、表示ラベルを連番で振る */
+export function world(parts: WorldParts): WorldState {
+  const w = bareWorld(parts);
+  w.particles.forEach((p, i) => (p.label = `${i + 1}`));
+  w.bodies.forEach((b, i) => (b.label = `${i + 1}`));
+  return w;
+}
+
+export function pt(id: string, x: number, y: number, opt: Partial<Particle> = {}): Particle {
+  return {
+    id,
+    label: id,
+    x,
+    y,
+    vx: 0,
+    vy: 0,
+    mass: 1,
+    isFixed: false,
+    color: SKY,
+    radius: 10,
+    trail: [],
+    ...opt,
+  };
+}
+
+export function pin(id: string, x: number, y: number): Particle {
+  return pt(id, x, y, { isFixed: true, color: INKS.steel, radius: 6 });
+}
+
+export function body(
+  id: string,
+  shape: BodyShape,
+  x: number,
+  y: number,
+  opt: Partial<RigidBody> = {}
+): RigidBody {
+  return {
+    id,
+    label: id,
+    shape,
+    motionType: 'dynamic',
+    x,
+    y,
+    angle: 0,
+    vx: 0,
+    vy: 0,
+    omega: 0,
+    mass: 1,
+    restitution: 0.1,
+    friction: 0.5,
+    color: SKY,
+    kinematic: { vx: 0, vy: 0, omega: 0, ampX: 0, ampY: 0, freq: 1 },
+    trail: [],
+    ...opt,
+  };
+}
+
+export function floorBody(y: number, width = 7, friction = 0.6): RigidBody {
+  return body('b_floor', { kind: 'rect', width, height: 0.28 }, 0, y, {
+    motionType: 'static',
+    mass: 100,
+    restitution: 0,
+    friction,
+    color: SLATE,
+  });
+}
+
+export function wall(
+  id: string,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  restitution = 0.5,
+  friction = 0.05,
+  color = SLATE
+): WallLine {
+  return { id, x1, y1, x2, y2, restitution, friction, color };
+}
+
+export function boxWalls(hw: number, bottom: number, top: number, restitution: number): WallLine[] {
+  return [
+    wall('w_b', -hw, bottom, hw, bottom, restitution, 0),
+    wall('w_t', -hw, top, hw, top, restitution, 0),
+    wall('w_l', -hw, bottom, -hw, top, restitution, 0),
+    wall('w_r', hw, bottom, hw, top, restitution, 0),
+  ];
+}
+
+export function rampCurve(id: string, points: Vec2[], restitution = 0, color = SKY): WallCurve {
+  return { id, mode: 'ramp', points, restitution, friction: 0, color };
+}
+
+export function distance(a: Vec2, b: Vec2): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+export function rodBetween(a: Particle, b: Particle): Rod {
+  return { id: `r_${a.id}_${b.id}`, aId: a.id, bId: b.id, length: distance(a, b) };
+}
+
+export function springBetween(a: Particle, b: Particle, k: number, damping: number, restLength?: number): Spring {
+  return {
+    id: `s_${a.id}_${b.id}`,
+    aId: a.id,
+    bId: b.id,
+    k,
+    damping,
+    restLength: restLength ?? distance(a, b),
+  };
+}
+
+/** 毎回同じ初期配置になる疑似乱数 [0, 1) */
+export function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/** 2 円の交点のうち、a→b の進行方向に対して左 (side=1) / 右 (side=-1) の点 */
+export function circleIntersection(a: Vec2, ra: number, b: Vec2, rb: number, side: 1 | -1): Vec2 {
+  const d = distance(a, b);
+  const along = (ra * ra - rb * rb + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, ra * ra - along * along));
+  const ux = (b.x - a.x) / d;
+  const uy = (b.y - a.y) / d;
+  return { x: a.x + ux * along - side * uy * h, y: a.y + uy * along + side * ux * h };
+}
+
+export const DEG = Math.PI / 180;
+
+/** 剛体の回転軸。b を省略すると、ワールドの点 localB に留める */
+export function hinge(
+  id: string,
+  a: string,
+  localA: Vec2,
+  localB: Vec2,
+  opt: Partial<HingeJoint> = {}
+): HingeJoint {
+  return {
+    id,
+    bodyAId: a,
+    bodyBId: null,
+    localAnchorA: localA,
+    localAnchorB: localB,
+    motorEnabled: false,
+    motorSpeed: 0,
+    maxMotorTorque: 50,
+    springEnabled: false,
+    springK: 0,
+    springDamping: 0,
+    restAngle: 0,
+    ...opt,
+  };
+}
+
+export const CENTER: Vec2 = { x: 0, y: 0 };
+
+/** 質点や剛体の重心に付けた導体棒。磁場は全体の一様な磁場を使う。angle は正の電流が受ける力の向き */
+export const barOn = (id: string, length: number, angle: number): Conductor => ({
+  targetId: id,
+  angle,
+  shape: { kind: 'bar', length },
+});
+
+export function circuit(
+  id: string,
+  x: number,
+  y: number,
+  conductors: Conductor[],
+  opt: Partial<Circuit> = {}
+): Circuit {
+  return { ...createCircuit(id, x, y, conductors), ...opt };
+}
+
+export const rotatingFrame = (omega: number, viewFromInertial = false): FieldSettings['frame'] => ({
+  ...createFieldSettings().frame,
+  kind: 'rotating',
+  omega,
+  viewFromInertial,
+});
+
+/** 箱だけの世界。重力はなく、粒子は箱の中で飛び回る */
+export function gasWorld(gasBoxes: GasBox[], settings: Partial<WorldSettings> = {}): WorldState {
+  return world({ gasBoxes, settings: { gravityEnabled: false, ...settings } });
+}

@@ -8,11 +8,12 @@ export type RenderFlagKey =
   | 'showVectors'
   | 'showForces'
   | 'showLabels'
-  | 'showFields';
+  | 'showFields'
+  | 'showCurrent';
 
 interface ToolBarProps {
   onClearTrails: () => void;
-  presets: PresetMeta[];
+  presets: readonly PresetMeta[];
   currentPresetId: string | null;
   /** 表示中のプリセット、または読み込んだファイルの名前 */
   title: string;
@@ -30,6 +31,7 @@ const VIEW_OPTIONS: { key: RenderFlagKey; label: string }[] = [
   { key: 'showForces', label: '力の矢印' },
   { key: 'showLabels', label: 'ラベル' },
   { key: 'showFields', label: '電場・磁場・座標系' },
+  { key: 'showCurrent', label: '電流の流れ' },
 ];
 
 /** 上部: プリセットの目次 / 表示 / ファイル */

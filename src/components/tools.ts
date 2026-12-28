@@ -2,6 +2,7 @@ import type { FrameKind } from '../engine/types';
 
 export type ToolType =
   | 'select'
+  | 'velocity'
   | 'particle'
   | 'fixed'
   | 'body-circle'
@@ -56,6 +57,11 @@ export const COMMON_TOOLS: ToolMeta[] = [
     id: 'select',
     label: '選択',
     hint: 'ドラッグで移動、クリックで設定。停止中は Shift を押しながらドラッグすると剛体が回る',
+  },
+  {
+    id: 'velocity',
+    label: '速度',
+    hint: '物体から進ませたい向きへドラッグ。矢印の長さが速さになる。クリックだけなら止まる',
   },
   {
     id: 'delete',

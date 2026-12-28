@@ -1,16 +1,32 @@
 # プリセットの足し方
 
 このファイルだけを読めば、新しいプリセットを足せます。
-編集するのは **`src/engine/presetGallery.ts` の 1 ファイルだけ**です（新しい分類を作るときだけ、[もう 1 ファイル](#新しい分類を作る)）。
+**`src/engine/presetGallery/` に `.ts` ファイルを置くだけ**で、自動で読み込まれて目次に出ます。ほかのファイルは変えません。
 
 ## 手順
 
-1. `presetGallery.ts` に、最初の状態を組み立てて返す関数を書く。置く場所は `export const GALLERY_PRESETS` より上、近い分類の関数の並び。
-2. 同じファイルの `GALLERY_PRESETS` に 1 件足す。目次には、この配列の順に並ぶ。
+1. `presetGallery/` に新しいファイルを作る。近い分類のファイルに 1 件書き足してもよい。
+2. 下の形で書く。`export default definePresets({ … })` が、目次に載る中身になる。
 3. [確認する](#確認)。
 
 ```ts example
-// 1. 組み立てる関数
+// src/engine/presetGallery/12-pendulum-lengths.ts
+import { COLORS, DEG, definePresets, pin, pt, rodBetween, world } from '../presetKit';
+import type { WorldState } from '../types';
+
+export default definePresets({
+  field: '力学',
+  category: '振り子・カオス',
+  presets: [
+    {
+      id: 'pendulum-lengths',
+      name: '振り子の長さと周期',
+      description: '長さが 4 倍の振り子は、周期が 2 倍になります。いちばん短い振り子が 2 往復するあいだに、いちばん長い振り子は 1 往復します。',
+      build: pendulumLengths,
+    },
+  ],
+});
+
 function pendulumLengths(): WorldState {
   const pivot = pin('pivot', 0, 1.6);
   const bobs = [0.4, 0.9, 1.6].map((length, i) => {
@@ -27,22 +43,21 @@ function pendulumLengths(): WorldState {
 }
 ```
 
-```ts
-// 2. GALLERY_PRESETS に足す 1 件
-{
-  id: 'pendulum-lengths',
-  name: '振り子の長さと周期',
-  category: '振り子・カオス',
-  description: '長さが 4 倍の振り子は、周期が 2 倍になります。いちばん短い振り子が 2 往復するあいだに、いちばん長い振り子は 1 往復します。',
-  build: pendulumLengths,
-},
-```
+ファイルごとに決めるもの:
 
 | 項目 | 決まり |
 |---|---|
-| `id` | 英小文字とハイフン。ほかと重ならないこと |
+| ファイル名 | 英小文字とハイフン。**目次にはファイル名の順に並ぶ**ので、頭に番号を付ける（10 番台が力学、20 番台が電磁気学、30 番台が熱・統計、40 番台が座標系） |
+| `field` | 目次の大見出し。`力学` / `電磁気学` / `熱・統計` / `座標系` のどれか |
+| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `電磁気学` / `回路` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
+| `presets` | プリセットの配列。この順に並ぶ |
+
+`presets` の 1 件ごとに書くもの:
+
+| 項目 | 決まり |
+|---|---|
+| `id` | 英小文字とハイフン。ほかと重ならないこと（重なると読み飛ばされ、ブラウザのコンソールにエラーが出る） |
 | `name` | 20 字くらいまで。補足は半角の `( )` に入れる |
-| `category` | `PresetCategory` にあるもの: `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `電磁気学` / `回路` / `気体` / `座標系` |
 | `description` | 1〜3 文。**何が起きるか**と**なぜか**を、見て確かめられる言葉で書く。「美しい」などの感想は書かない |
 | `camera` | 省略可。`{ x, y, pixelsPerMeter }`。省略すると `{ x: 0, y: 0.25, pixelsPerMeter: 130 }` |
 | `build` | 組み立てる関数 |
@@ -62,7 +77,7 @@ function pendulumLengths(): WorldState {
 
 ## 用意されているヘルパー
 
-同じファイルの上のほうにあり、そのまま呼べます。省略した項目には標準の値が入ります。
+`src/engine/presetKit.ts` にあり、`../presetKit` から import して使います。省略した項目には標準の値が入ります。
 
 | 呼び方 | 作るもの |
 |---|---|
@@ -438,8 +453,7 @@ npm run dev     # 画面で見る。上の目次から名前で探せる
 
 ## 新しい分類を作る
 
-1. `presetGallery.ts` の `PresetCategory` に名前を足す。
-2. `presets.ts` の `PRESET_FIELDS` で、合う分野（力学・電磁気学・熱・統計・座標系）の `categories` に同じ名前を足す。**これを忘れると、目次に出ない。**
+ファイルの `category` に新しい名前を書くだけで、目次に見出しが増えます。
 
 分類は、プリセットが 3 つ以上たまる見込みがあるときだけ作ります。
 
@@ -448,6 +462,23 @@ npm run dev     # 画面で見る。上の目次から名前で探せる
 剛体・壁・置き方の計算を含む、ひととおりの例です。
 
 ```ts example
+// src/engine/presetGallery/11-friction.ts
+import { AMBER, body, DEG, definePresets, PINK, SKY, wall, world } from '../presetKit';
+import type { WorldState } from '../types';
+
+export default definePresets({
+  field: '力学',
+  category: '剛体・積み木',
+  presets: [
+    {
+      id: 'friction-slope',
+      name: '摩擦の大きさくらべ',
+      description: '傾き 20° の坂に、摩擦係数だけが違う 3 つの箱を置きました。tan 20° ≒ 0.36 より小さい 0.1 と 0.3 の箱は滑り落ち、0.5 の青い箱はその場に残ります。',
+      build: frictionSlope,
+    },
+  ],
+});
+
 function frictionSlope(): WorldState {
   const tilt = 20 * DEG;
   const top = { x: -2, y: 1 };
@@ -481,14 +512,4 @@ function frictionSlope(): WorldState {
 }
 ```
 
-```ts
-{
-  id: 'friction-slope',
-  name: '摩擦の大きさくらべ',
-  category: '剛体・積み木',
-  description: '傾き 20° の坂に、摩擦係数だけが違う 3 つの箱を置きました。tan 20° ≒ 0.36 より小さい 0.1 と 0.3 の箱は滑り落ち、0.5 の青い箱はその場に残ります。',
-  build: frictionSlope,
-},
-```
-
-ほかの書き方は、`presetGallery.ts` の近い分類の関数が手本になります。
+ほかの書き方は、`presetGallery/` の近い分類のファイルが手本になります。

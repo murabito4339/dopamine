@@ -18,7 +18,7 @@ import type {
 import type { ForceReading } from '../engine/probe';
 import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
-import { drawCircuits } from './circuits';
+import { drawCircuits, type CurrentFlow } from './circuits';
 import {
   getGearOutline,
   getGearShape,
@@ -28,6 +28,7 @@ import {
 } from './mechanisms';
 import {
   drawArrow,
+  drawHaloText,
   drawSurfaceHatch,
   hatchShape,
   INK,
@@ -40,7 +41,7 @@ import {
 } from './sketch';
 
 export { getViewRotation, screenToWorld, worldToScreen, type Camera } from './camera';
-export { getCircuitFrame } from './circuits';
+export { CurrentFlow, getCircuitFrame } from './circuits';
 export { getGearShape, getSliderRail } from './mechanisms';
 
 export interface RenderOptions {
@@ -49,6 +50,8 @@ export interface RenderOptions {
   showVectors: boolean;
   showLabels: boolean;
   showFields: boolean;
+  /** 電流の流れ。表示しないときは null */
+  currentFlow: CurrentFlow | null;
   /** 描く力。力を表示しないときは空 */
   forces: readonly ForceReading[];
   pixelsPerNewton: number;
@@ -64,6 +67,8 @@ export interface RenderOptions {
   selectedThrusterId?: string | null;
   selectedGasBoxId?: string | null;
   selectedCircuitId?: string | null;
+  /** 速度ツールでねらっている物体。速さの数値を添える */
+  aimedId?: string | null;
   hoveredParticleId: string | null;
   hoveredBodyId: string | null;
   connectStartId: string | null;
@@ -89,6 +94,8 @@ export interface RenderOptions {
 
 /** 速度の矢印。黒い棒や紐と見分けられる色にする */
 const VELOCITY_COLOR = INKS.green;
+/** 速度の矢印の長さ。1 m/s を何 m で描くか */
+export const VELOCITY_ARROW_SCALE = 0.25;
 
 /** 方眼の線の色: 細かい目・5 目ごと・太い目・座標軸 */
 const GRID_COLORS = { minor: '#e6f0f0', middle: '#d3e4e4', major: '#b3d0d0', axis: '#6fa3a3' };
@@ -872,7 +879,16 @@ export function drawWorld(
     }
   }
 
-  drawCircuits(ctx, world, entities, options.selectedCircuitId, cam, width, height);
+  drawCircuits(
+    ctx,
+    world,
+    entities,
+    options.selectedCircuitId,
+    options.currentFlow,
+    cam,
+    width,
+    height
+  );
 
   // 9. ねじりばね（3質点）
   for (const ts of world.torsionSprings) {
@@ -1086,7 +1102,7 @@ export function drawWorld(
     }
 
     if (options.showVectors && !p.isFixed) {
-      const vScale = 0.25 * cam.pixelsPerMeter;
+      const vScale = VELOCITY_ARROW_SCALE * cam.pixelsPerMeter;
       const v = toViewVelocity(p);
       drawArrow(ctx, sp.x, sp.y, sp.x + v.x * vScale, sp.y - v.y * vScale, VELOCITY_COLOR, 1.6);
     }
@@ -1106,10 +1122,31 @@ export function drawWorld(
     for (const b of world.bodies) {
       if (b.motionType === 'static') continue;
       const sb = worldToScreen(b.x, b.y, cam, width, height);
-      const vScale = 0.25 * cam.pixelsPerMeter;
+      const vScale = VELOCITY_ARROW_SCALE * cam.pixelsPerMeter;
       const v = toViewVelocity(b);
       drawArrow(ctx, sb.x, sb.y, sb.x + v.x * vScale, sb.y - v.y * vScale, VELOCITY_COLOR, 1.6);
     }
+  }
+
+  const aimed =
+    options.aimedId && (particleMap.get(options.aimedId) ?? bodyMap.get(options.aimedId));
+  if (aimed) {
+    const s = worldToScreen(aimed.x, aimed.y, cam, width, height);
+    const vScale = VELOCITY_ARROW_SCALE * cam.pixelsPerMeter;
+    const v = toViewVelocity(aimed);
+    const isUp = v.y >= 0;
+    ctx.save();
+    ctx.font = LABEL_FONT;
+    ctx.fillStyle = VELOCITY_COLOR;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = isUp ? 'bottom' : 'top';
+    drawHaloText(
+      ctx,
+      `${Math.hypot(v.x, v.y).toFixed(1)} m/s`,
+      s.x + v.x * vScale,
+      s.y - v.y * vScale + (isUp ? -12 : 12)
+    );
+    ctx.restore();
   }
 
   // 14. 力の矢印

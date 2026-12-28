@@ -11,6 +11,12 @@ const dot = (x: number, y: number, r = 2) => (
 const TOOL_ICONS: Record<ToolType, ReactNode> = {
   select: <path d="M6 3.5 18.5 12l-5.6 1.2 3.2 6-2.5 1.3-3.2-6L6 18.4z" />,
   delete: <path d="m4 15.5 9.5-9.5 6.5 6.5-7 7H8zM9 10.5l6.5 6.5M12 19.5h8.5" />,
+  velocity: (
+    <>
+      <path d="M10.5 13.5 20 4M13.5 4H20v6.5M2.5 11.5l4-4M8 21l4-4" />
+      {dot(8, 16, 4)}
+    </>
+  ),
   particle: dot(12, 12, 5),
   fixed: (
     <>
