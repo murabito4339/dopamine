@@ -1,21 +1,15 @@
-import {
-  addGasParticles,
-  createGasBox,
-  definePresets,
-  gasWorld,
-  INKS,
-} from '../presetKit';
+import { addGasParticles, createGasBox, definePresets, gasWorld } from '../presetKit';
 import type { WorldState } from '../types';
 
 export default definePresets({
   field: '熱・統計',
-  category: '気体',
+  category: '気体の温度と圧力',
   presets: [
     {
-      id: 'gas-maxwell',
-      name: '速さの分布 (マクスウェル分布)',
-      description: '140個の粒子が、全員同じ速さで飛び始めます。ぶつかり合ううちに速い粒子と遅い粒子に分かれ、決まった形の分布に落ち着きます。',
-      build: maxwellGas,
+      id: 'gas-boyle',
+      name: '広さと圧力 (ボイルの法則)',
+      description: '同じ数・同じ温度の気体を、広さが2倍違う箱に入れました。狭い箱の圧力は、広い箱のおよそ2倍になります。',
+      build: boyleGas,
     },
     {
       id: 'gas-piston',
@@ -24,22 +18,10 @@ export default definePresets({
       build: pistonGas,
     },
     {
-      id: 'gas-boyle',
-      name: '広さと圧力 (ボイルの法則)',
-      description: '同じ数・同じ温度の気体を、広さが2倍違う箱に入れました。狭い箱の圧力は、広い箱のおよそ2倍になります。',
-      build: boyleGas,
-    },
-    {
       id: 'gas-heating',
       name: '壁で温める気体',
       description: '冷たい気体を、熱い壁の箱に入れました。壁に触れた粒子から速くなり、やがて全体が壁と同じ温度になります。',
       build: heatedGas,
-    },
-    {
-      id: 'gas-mixing',
-      name: '熱い気体と冷たい気体',
-      description: '軽くて熱い粒子（青）と、重くて冷たい粒子（赤紫）を混ぜます。同じ温度になっても、重い粒子のほうがゆっくり動きます。',
-      build: mixingGas,
     },
     {
       id: 'gas-atmosphere',
@@ -50,10 +32,11 @@ export default definePresets({
   ],
 });
 
-function maxwellGas(): WorldState {
-  const box = createGasBox('gas', -1.8, -0.9, 3.6, 2.4);
-  const w = gasWorld([box]);
-  addGasParticles(w, box, 140, 0.5);
+function boyleGas(): WorldState {
+  const narrow = createGasBox('narrow', -2, -0.7, 1.1, 2);
+  const wide = createGasBox('wide', -0.4, -0.7, 2.2, 2);
+  const w = gasWorld([narrow, wide]);
+  for (const box of [narrow, wide]) addGasParticles(w, box, 50, 0.5);
   return w;
 }
 
@@ -66,32 +49,11 @@ function pistonGas(): WorldState {
   return w;
 }
 
-function boyleGas(): WorldState {
-  const narrow = createGasBox('narrow', -2, -0.7, 1.1, 2);
-  const wide = createGasBox('wide', -0.4, -0.7, 2.2, 2);
-  const w = gasWorld([narrow, wide]);
-  for (const box of [narrow, wide]) addGasParticles(w, box, 50, 0.5);
-  return w;
-}
-
 function heatedGas(): WorldState {
   const box = createGasBox('gas', -1.5, -0.7, 3, 2);
   const w = gasWorld([box]);
   addGasParticles(w, box, 100, 0.1);
   box.wallTemperature = 1;
-  return w;
-}
-
-function mixingGas(): WorldState {
-  const [left, bottom, width, height] = [-1.7, -0.8, 3.4, 2.2];
-  // 半分の箱を左右に置いて詰めてから、1 つの箱に広げる
-  const box = createGasBox('gas', left, bottom, width / 2, height);
-  const w = gasWorld([box]);
-  addGasParticles(w, box, 60, 1);
-  box.x = left + width / 2;
-  addGasParticles(w, box, 40, 0.1, { mass: 0.5, radius: 8, color: INKS.magenta });
-  box.x = left;
-  box.width = box.targetWidth = width;
   return w;
 }
 

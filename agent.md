@@ -60,7 +60,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `totals.ts`, `probe.ts`, `recorder.ts` | 保存量の合計、原因ごとの力積と仕事の計測、記録 |
 | `stateHistory.ts`, `phaseSpace.ts` | 動きの記録と、位相空間の軸 |
 | `fieldSettings.ts`, `palette.ts` | 場と座標系の初期値、物体の色 |
-| `presetGallery/` | プリセット。置いた `.ts` ファイルは自動で読み込まれる |
+| `presetGallery/` | プリセット。1 つの分類を 1 ファイルにまとめる。置いた `.ts` ファイルは自動で読み込まれる |
 | `presetKit.ts`, `presets.ts` | プリセットを組み立てる道具、フォルダーの読み込みと目次 |
 
 ### 描画と画面のファイル
@@ -72,7 +72,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `renderer/fieldLines.ts`, `fieldRegions.ts` | 電気力線・等電位線・磁力線、区切った場と ⊙⊗ の記号 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
-| `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次、再生の操作 |
+| `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次（分類ごとに開閉でき、開いた分類をブラウザに記憶する）、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
 | `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
 | `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |

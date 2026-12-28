@@ -23,21 +23,15 @@ export default definePresets({
   presets: [
     {
       id: 'spring-pendulum',
-      name: 'バネ振り子',
-      description: '伸縮するバネで吊るされた振り子。縦振動と回転運動が結合した軌道になります。',
+      name: 'ばね振り子',
+      description: '伸縮するばねで吊るされた振り子。縦振動と回転運動が結合した軌道になります。',
       build: springPendulum,
     },
     {
       id: 'coupled-oscillators',
-      name: '連成バネ振動',
-      description: '両端を固定された3連バネ。エネルギーが質点間を行き来する様子を観察できます。',
+      name: '連成ばね振動',
+      description: '両端を固定された3連ばね。エネルギーが質点間を行き来する様子を観察できます。',
       build: coupledOscillators,
-    },
-    {
-      id: 'string-wave',
-      name: '弦を伝わる波と反射',
-      description: 'ばねでつないだ弦の上を山形の波が進みます。固定端で反射すると、山が谷にひっくり返ります。',
-      build: stringWave,
     },
     {
       id: 'resonance',
@@ -46,10 +40,10 @@ export default definePresets({
       build: resonance,
     },
     {
-      id: 'spring-flower',
-      name: 'ばねが描く花模様',
-      description: '無重力でばねにつながれて回る3つの玉。近づいたり離れたりしながら、花びらのような軌跡を重ねます。',
-      build: springFlower,
+      id: 'string-wave',
+      name: '弦を伝わる波と反射',
+      description: 'ばねでつないだ弦の上を山形の波が進みます。固定端で反射すると、山が谷にひっくり返ります。',
+      build: stringWave,
     },
     {
       id: 'slinky-drop',
@@ -58,16 +52,22 @@ export default definePresets({
       build: slinkyDrop,
     },
     {
-      id: 'jelly',
-      name: 'ぷるぷるゼリー (ソフトボディ)',
-      description: '質点をばねの網でつないだやわらかい物体。坂を転げ落ちて変形し、弾みます。',
-      build: jelly,
+      id: 'spring-flower',
+      name: 'ばねが描く花模様',
+      description: '無重力でばねにつながれて回る3つの玉。近づいたり離れたりしながら、花びらのような軌跡を重ねます。',
+      build: springFlower,
     },
     {
       id: 'trampoline',
       name: 'トランポリン',
       description: 'ばねの膜の上で、ボールと箱が弾みながら互いに影響し合います。',
       build: trampoline,
+    },
+    {
+      id: 'jelly',
+      name: 'ぷるぷるゼリー (ソフトボディ)',
+      description: '質点をばねの網でつないだやわらかい物体。坂を転げ落ちて変形し、弾みます。',
+      build: jelly,
     },
   ],
 });
@@ -100,6 +100,32 @@ function coupledOscillators(): WorldState {
   });
 }
 
+function resonance(): WorldState {
+  const particles: Particle[] = [];
+  const springs: Spring[] = [];
+  const freqs = [0.7, 0.85, 1.0, 1.15, 1.3];
+  const thrusters = freqs.map((f, i) => {
+    const x = -1.6 + i * 0.8;
+    const top = pin(`a${i}`, x, 1.7);
+    const bob = pt(`p${i}`, x, 0.3, { color: COLORS[i], radius: 13 });
+    particles.push(top, bob);
+    springs.push(springBetween(top, bob, (2 * Math.PI * f) ** 2, 0.3));
+    return {
+      id: `th${i}`,
+      targetKind: 'particle' as const,
+      targetId: bob.id,
+      localOffset: { x: 0, y: 0 },
+      localAngle: Math.PI / 2,
+      mode: 'oscillating' as const,
+      force: 0,
+      oscAmplitude: 1.5,
+      oscFreq: 1.0,
+      manualActive: false,
+    };
+  });
+  return world({ particles, springs, thrusters, settings: { gravityEnabled: false, maxTrailLength: 50 } });
+}
+
 function stringWave(): WorldState {
   const count = 27;
   const spacing = 4 / (count - 1);
@@ -130,46 +156,6 @@ function stringWave(): WorldState {
   return world({ particles, springs, settings: { gravityEnabled: false, maxTrailLength: 0 } });
 }
 
-function resonance(): WorldState {
-  const particles: Particle[] = [];
-  const springs: Spring[] = [];
-  const freqs = [0.7, 0.85, 1.0, 1.15, 1.3];
-  const thrusters = freqs.map((f, i) => {
-    const x = -1.6 + i * 0.8;
-    const top = pin(`a${i}`, x, 1.7);
-    const bob = pt(`p${i}`, x, 0.3, { color: COLORS[i], radius: 13 });
-    particles.push(top, bob);
-    springs.push(springBetween(top, bob, (2 * Math.PI * f) ** 2, 0.3));
-    return {
-      id: `th${i}`,
-      targetKind: 'particle' as const,
-      targetId: bob.id,
-      localOffset: { x: 0, y: 0 },
-      localAngle: Math.PI / 2,
-      mode: 'oscillating' as const,
-      force: 0,
-      oscAmplitude: 1.5,
-      oscFreq: 1.0,
-      manualActive: false,
-    };
-  });
-  return world({ particles, springs, thrusters, settings: { gravityEnabled: false, maxTrailLength: 50 } });
-}
-
-function springFlower(): WorldState {
-  const center = pin('p0', 0, 0.25);
-  const bobs = [
-    pt('p1', 1.7, 0.25, { vy: 1.5, color: SKY, radius: 8 }),
-    pt('p2', -0.85, 0.25 + 1.47, { vx: -1.5 * 0.866, vy: -0.75, color: PINK, radius: 8 }),
-    pt('p3', -0.85, 0.25 - 1.47, { vx: 1.5 * 0.866, vy: -0.75, color: AMBER, radius: 8 }),
-  ];
-  return world({
-    particles: [center, ...bobs],
-    springs: bobs.map((b) => springBetween(center, b, 14, 0, 0.9)),
-    settings: { gravityEnabled: false, maxTrailLength: 420 },
-  });
-}
-
 function slinkyDrop(): WorldState {
   const count = 14;
   const g = 1.2;
@@ -191,6 +177,50 @@ function slinkyDrop(): WorldState {
     springs,
     walls: [wall('w_floor', -2, -1.6, 2, -1.6, 0.2, 0.3)],
     settings: { gravityY: g, particleCollisionsEnabled: true, particleRestitution: 0.1, maxTrailLength: 0 },
+  });
+}
+
+function springFlower(): WorldState {
+  const center = pin('p0', 0, 0.25);
+  const bobs = [
+    pt('p1', 1.7, 0.25, { vy: 1.5, color: SKY, radius: 8 }),
+    pt('p2', -0.85, 0.25 + 1.47, { vx: -1.5 * 0.866, vy: -0.75, color: PINK, radius: 8 }),
+    pt('p3', -0.85, 0.25 - 1.47, { vx: 1.5 * 0.866, vy: -0.75, color: AMBER, radius: 8 }),
+  ];
+  return world({
+    particles: [center, ...bobs],
+    springs: bobs.map((b) => springBetween(center, b, 14, 0, 0.9)),
+    settings: { gravityEnabled: false, maxTrailLength: 420 },
+  });
+}
+
+function trampoline(): WorldState {
+  const count = 15;
+  const spacing = 3.6 / (count - 1);
+  const particles: Particle[] = [];
+  const springs: Spring[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = -1.8 + i * spacing;
+    particles.push(
+      i === 0 || i === count - 1
+        ? pin(`p${i}`, x, -0.3)
+        : pt(`p${i}`, x, -0.3, { mass: 0.15, radius: 7, color: SKY })
+    );
+    if (i > 0) springs.push(springBetween(particles[i - 1], particles[i], 900, 0.3, spacing * 0.85));
+  }
+  return world({
+    particles,
+    springs,
+    bodies: [
+      body('b_ball', { kind: 'circle', radius: 0.24 }, -0.45, 1.3, { mass: 1.5, color: AMBER, friction: 0.2 }),
+      body('b_box', { kind: 'rect', width: 0.42, height: 0.42 }, 0.5, 1.9, {
+        mass: 1.2,
+        angle: 0.3,
+        color: PINK,
+        friction: 0.2,
+      }),
+    ],
+    settings: { particleRestitution: 0.2, maxTrailLength: 60 },
   });
 }
 
@@ -233,35 +263,5 @@ function jelly(): WorldState {
       wall('w_r', 2.1, -1.2, 2.1, 0.8, 0.5),
     ],
     settings: { particleCollisionsEnabled: true, particleRestitution: 0.2, maxTrailLength: 0 },
-  });
-}
-
-function trampoline(): WorldState {
-  const count = 15;
-  const spacing = 3.6 / (count - 1);
-  const particles: Particle[] = [];
-  const springs: Spring[] = [];
-  for (let i = 0; i < count; i++) {
-    const x = -1.8 + i * spacing;
-    particles.push(
-      i === 0 || i === count - 1
-        ? pin(`p${i}`, x, -0.3)
-        : pt(`p${i}`, x, -0.3, { mass: 0.15, radius: 7, color: SKY })
-    );
-    if (i > 0) springs.push(springBetween(particles[i - 1], particles[i], 900, 0.3, spacing * 0.85));
-  }
-  return world({
-    particles,
-    springs,
-    bodies: [
-      body('b_ball', { kind: 'circle', radius: 0.24 }, -0.45, 1.3, { mass: 1.5, color: AMBER, friction: 0.2 }),
-      body('b_box', { kind: 'rect', width: 0.42, height: 0.42 }, 0.5, 1.9, {
-        mass: 1.2,
-        angle: 0.3,
-        color: PINK,
-        friction: 0.2,
-      }),
-    ],
-    settings: { particleRestitution: 0.2, maxTrailLength: 60 },
   });
 }
