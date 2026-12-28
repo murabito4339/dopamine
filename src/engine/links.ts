@@ -157,6 +157,9 @@ export function removeEntity(world: WorldState, kind: EntityKind, id: string): v
     );
     return count === 0 || circuit.conductors.length > 0;
   });
+  world.circuitParts = world.circuitParts.filter(
+    (p) => p.kind !== 'conductor' || !endIs(kind, id, p.conductor.targetId, p.conductor.targetLocal)
+  );
 
   if (kind === 'particle') {
     world.particles = world.particles.filter((p) => p.id !== id);

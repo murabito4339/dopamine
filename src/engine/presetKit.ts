@@ -1,16 +1,19 @@
 import { createCircuit } from './circuits';
 import { createFieldRegion } from './fields';
 import { createFieldSettings } from './fieldSettings';
+import { defaultSpec, type PartOf } from './networks';
 import { hueInk, INKS } from './palette';
 import type {
   BodyShape,
   Circuit,
+  CircuitPart,
   Conductor,
   FieldRegion,
   FieldSettings,
   GasBox,
   HingeJoint,
   Particle,
+  PartKind,
   RigidBody,
   Rod,
   Spring,
@@ -284,6 +287,44 @@ export function circuit(
 ): Circuit {
   return { ...createCircuit(id, x, y, conductors), ...opt };
 }
+
+type Point = [x: number, y: number];
+
+/**
+ * 枝分かれのある回路の部品。from から to へ置く。id の終わりの数字が、画面での番号になる。
+ * 端の位置が同じものどうしがつながる。電池は to の側が正極
+ */
+export function part<K extends PartKind>(
+  id: string,
+  kind: K,
+  from: Point,
+  to: Point,
+  values: Partial<PartOf<K>> = {}
+): CircuitPart {
+  const spec =
+    kind === 'conductor'
+      ? { kind, resistance: 0, current: 0 }
+      : defaultSpec(kind as Exclude<PartKind, 'conductor'>);
+  const made = {
+    id,
+    label: id.match(/\d+$/)?.[0] ?? '1',
+    x1: from[0],
+    y1: from[1],
+    x2: to[0],
+    y2: to[1],
+    ...spec,
+    ...values,
+  } as CircuitPart;
+  // 書いた間隔のまま始める。動かすときは targetSeparation も書く
+  if (made.kind === 'capacitor' && !('targetSeparation' in values)) {
+    made.targetSeparation = made.separation;
+  }
+  return made;
+}
+
+/** 点を順に結ぶ導線 */
+export const wires = (id: string, ...points: Point[]): CircuitPart[] =>
+  points.slice(1).map((to, i) => part(`${id}_${i + 1}`, 'wire', points[i], to));
 
 /** 区切った場。(x, y) は範囲の中心。省略すると、磁場も電場も 0 */
 export const fieldRegion = (

@@ -1,4 +1,5 @@
 import { EntityIndex, linkEndLabel } from './links';
+import { MIN_SEPARATION, partName } from './networks';
 import type {
   EventAction,
   LinkEnds,
@@ -39,15 +40,28 @@ const REMOVABLE_NAMES: Record<RemovableKind, string> = {
 const findRemovable = (world: WorldState, kind: RemovableKind, id: string) =>
   (world[REMOVABLE_LISTS[kind]] as { id: string }[]).find((item) => item.id === id);
 
+const allConductors = (world: WorldState) => [
+  ...world.circuits.flatMap((c) => c.conductors),
+  ...world.circuitParts.flatMap((p) => (p.kind === 'conductor' ? [p.conductor] : [])),
+];
+
+/** 1 つの輪の回路か、回路の部品のスイッチ */
+const findSwitch = (world: WorldState, id: string): { closed: boolean } | undefined =>
+  world.circuits.find((c) => c.id === id) ??
+  world.circuitParts.find((p) => p.kind === 'switch' && p.id === id) as { closed: boolean } | undefined;
+
+const findCapacitor = (world: WorldState, id: string) => {
+  const part = world.circuitParts.find((p) => p.id === id);
+  return part?.kind === 'capacitor' ? part : undefined;
+};
+
 /** 分けられるもの。質点か、動ける長方形の剛体。ふちに巻いたコイルは切れないので、その枠は除く */
 export function findSplittable(world: WorldState, id: string): Particle | RigidBody | null {
   const particle = world.particles.find((p) => p.id === id);
   if (particle) return particle.isFixed ? null : particle;
   const body = world.bodies.find((b) => b.id === id);
   if (body?.motionType !== 'dynamic' || body.shape.kind !== 'rect') return null;
-  const hasLoop = world.circuits.some((c) =>
-    c.conductors.some((wire) => wire.targetId === id && wire.turnsWithBody)
-  );
+  const hasLoop = allConductors(world).some((c) => c.targetId === id && c.turnsWithBody);
   return hasLoop ? null : body;
 }
 
@@ -59,7 +73,9 @@ export function isPending(world: WorldState, event: WorldEvent): boolean {
     case 'remove':
       return findRemovable(world, action.targetKind, action.targetId) !== undefined;
     case 'switch':
-      return world.circuits.some((c) => c.id === action.circuitId);
+      return findSwitch(world, action.circuitId) !== undefined;
+    case 'plates':
+      return findCapacitor(world, action.partId) !== undefined;
     case 'split':
       return findSplittable(world, action.targetId) !== null;
   }
@@ -95,6 +111,7 @@ export function* fireDueEvents(world: WorldState, tolerance: number): Generator<
 const ACTION_LABELS: Record<EventAction['kind'], string> = {
   remove: '接続を外した',
   switch: 'スイッチの切り替え',
+  plates: '極板の移動',
   split: '分裂',
 };
 
@@ -104,8 +121,11 @@ function perform(world: WorldState, action: EventAction): void {
     const items = world[key] as { id: string }[];
     Object.assign(world, { [key]: items.filter((item) => item.id !== action.targetId) });
   } else if (action.kind === 'switch') {
-    const circuit = world.circuits.find((c) => c.id === action.circuitId);
-    if (circuit) circuit.closed = action.closed;
+    const target = findSwitch(world, action.circuitId);
+    if (target) target.closed = action.closed;
+  } else if (action.kind === 'plates') {
+    const capacitor = findCapacitor(world, action.partId);
+    if (capacitor) capacitor.targetSeparation = Math.max(MIN_SEPARATION, action.separation);
   } else {
     split(world, action);
   }
@@ -232,7 +252,7 @@ function moveAttachments(
     if (h.bodyAId === bodyId) ({ id: h.bodyAId, local: h.localAnchorA } = move(h.localAnchorA));
     if (h.bodyBId === bodyId) ({ id: h.bodyBId, local: h.localAnchorB } = move(h.localAnchorB));
   }
-  for (const item of [...world.sliders, ...world.circuits.flatMap((c) => c.conductors)]) {
+  for (const item of [...world.sliders, ...allConductors(world)]) {
     if (item.targetId === bodyId && item.targetLocal) {
       ({ id: item.targetId, local: item.targetLocal } = move(item.targetLocal));
     }
@@ -251,7 +271,14 @@ function nextLabel(items: readonly { label: string }[]): string {
 
 /** 「紐 P1–P2 を切る」のような、することの説明 */
 export function describeAction(world: WorldState, action: EventAction): string {
+  if (action.kind === 'plates') {
+    const capacitor = findCapacitor(world, action.partId);
+    const name = capacitor ? partName(capacitor) : 'コンデンサー';
+    return `${name} の極板の間隔を ${Number(action.separation.toFixed(2))} 倍にする`;
+  }
   if (action.kind === 'switch') {
+    const part = world.circuitParts.find((p) => p.id === action.circuitId);
+    if (part) return `${partName(part)} を${action.closed ? '閉じる' : '開く'}`;
     const index = world.circuits.findIndex((c) => c.id === action.circuitId);
     const name = world.circuits.length > 1 ? `回路 ${index + 1} の` : '';
     return `${name}スイッチを${action.closed ? '閉じる' : '開く'}`;

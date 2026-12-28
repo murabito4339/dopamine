@@ -19,6 +19,7 @@ import type { ForceReading } from '../engine/probe';
 import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
 import { drawCircuits, type CurrentFlow } from './circuits';
+import { drawNetworks } from './networks';
 import {
   drawElectricLines,
   drawEquipotentials,
@@ -78,6 +79,7 @@ export interface RenderOptions {
   selectedThrusterId?: string | null;
   selectedGasBoxId?: string | null;
   selectedCircuitId?: string | null;
+  selectedPartId?: string | null;
   selectedRegionId?: string | null;
   /** 速度ツールでねらっている物体。速さの数値を添える */
   aimedId?: string | null;
@@ -895,6 +897,16 @@ export function drawWorld(
     world,
     entities,
     options.selectedCircuitId,
+    options.currentFlow,
+    cam,
+    width,
+    height
+  );
+  drawNetworks(
+    ctx,
+    world,
+    entities,
+    options.selectedPartId,
     options.currentFlow,
     cam,
     width,

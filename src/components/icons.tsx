@@ -143,6 +143,60 @@ const TOOL_ICONS: Record<ToolType, ReactNode> = {
   circuit: (
     <path d="M9 5.5H3.5v5M3.5 13.5v5h17v-13H15M9 2.5h6v6H9zM1 10.5h5M2.2 13.5h2.6" />
   ),
+  'part-wire': (
+    <>
+      <path d="M4 18V7h16" />
+      {dot(4, 18)}
+      {dot(20, 7)}
+    </>
+  ),
+  'part-battery': (
+    <>
+      <path d="M1.5 12H9M15 12h7.5M15 4.5v15" />
+      <path d="M9.5 8.5v7" strokeWidth="3" />
+    </>
+  ),
+  'part-ac': (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <path d="M1 12h4M19 12h4M8 12q2-5 4 0t4 0" />
+    </>
+  ),
+  'part-resistor': <path d="M5 8.5h14v7H5zM1 12h4M19 12h4" />,
+  'part-capacitor': <path d="M1.5 12H10M14 12h8.5M10 5v14M14 5v14" />,
+  'part-inductor': <path d="M1 14h3a2.7 2.7 0 0 1 5.4 0 2.7 2.7 0 0 1 5.4 0 2.7 2.7 0 0 1 5.4 0H23" />,
+  'part-switch': (
+    <>
+      <path d="M1.5 15H5M6.5 14 18 7M19 15h3.5" />
+      <circle cx="6" cy="15" r="1.6" />
+      <circle cx="18" cy="15" r="1.6" />
+    </>
+  ),
+  'part-bulb': (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <path d="M1 12h4M19 12h4M7 7l10 10M7 17 17 7" />
+    </>
+  ),
+  'part-diode': <path d="M1.5 12h6M16.5 12h6M7.5 6v12l9-6zM16.5 6v12" />,
+  'part-ammeter': (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <path d="M1 12h4M19 12h4M9 15.5l3-7.5 3 7.5M10 13.3h4" />
+    </>
+  ),
+  'part-voltmeter': (
+    <>
+      <circle cx="12" cy="12" r="7" />
+      <path d="M1 12h4M19 12h4M9 8.5l3 7.5 3-7.5" />
+    </>
+  ),
+  'part-conductor': (
+    <>
+      <path d="M2 5h20M2 19h20M15 12h6M18.5 9.5 21 12l-2.5 2.5" />
+      <path d="M11 3.5v17" strokeWidth="2.8" />
+    </>
+  ),
   'gas-box': (
     <>
       <path d="M17 5H3v14h14M17 4v16M17 12h4.5" />

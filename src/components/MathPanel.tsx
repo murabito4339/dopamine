@@ -24,6 +24,8 @@ const SERIES = [
   { key: 'E', symbol: 'E', label: '合計', color: '#14181b', width: 2 },
 ] as const;
 
+const isCircuit = ({ kind }: EquationEntry) => kind === 'circuit' || kind === 'circuit-part';
+
 function KatexFormula({ latex }: { latex: string }) {
   const html = useMemo(() => {
     return katex.renderToString(latex, {
@@ -92,15 +94,15 @@ export function MathPanel({
         </p>
       </Section>
 
-      <Section title="運動方程式">
+      <Section title={analysis.equations.every(isCircuit) && analysis.equations.length > 0 ? '回路の式' : '運動方程式'}>
         {analysis.equations.length === 0 ? (
           <p className="text-ink-soft">質点か剛体を置くと、ここに式が出ます。</p>
         ) : (
           <ul className="-mx-4 border-t border-rule">
-            {analysis.equations.map((eq) => {
+            {analysis.equations.map((eq, index) => {
               const selected = eq.kind === selectedKind && eq.id === selectedId;
               return (
-                <li key={`${eq.kind}_${eq.id}`} className="border-b border-rule">
+                <li key={`${eq.kind}_${eq.id}_${index}`} className="border-b border-rule">
                   <button
                     type="button"
                     aria-pressed={selected}

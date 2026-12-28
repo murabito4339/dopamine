@@ -51,35 +51,44 @@ export function CircuitChart({
           onChange={setChosen}
         />
       )}
-      {samples.length < 2 ? (
-        <p className="bg-paper px-3 py-8 text-center text-[11px] text-ink-soft">
-          再生すると、{label}の変化が出ます
-        </p>
-      ) : (
-        <Plot samples={samples} quantity={quantity} label={`${label} (${unit})`} />
-      )}
+      <TimePlot
+        times={samples.map((s) => s.t)}
+        values={samples.map((s) => s[quantity])}
+        name={label}
+        unit={unit}
+      />
     </div>
   );
 }
 
-function Plot({
-  samples,
-  quantity,
-  label,
+/** 横軸が時刻のグラフ */
+export function TimePlot({
+  times,
+  values,
+  name,
+  unit,
 }: {
-  samples: readonly CircuitSample[];
-  quantity: Quantity;
-  label: string;
+  times: readonly number[];
+  values: readonly number[];
+  name: string;
+  unit: string;
 }) {
-  const values = samples.map((s) => s[quantity]);
+  if (times.length < 2) {
+    return (
+      <p className="bg-paper px-3 py-8 text-center text-[11px] text-ink-soft">
+        再生すると、{name}の変化が出ます
+      </p>
+    );
+  }
+  const label = `${name} (${unit})`;
   const high = Math.max(0, ...values);
   const low = Math.min(0, ...values);
   const step = niceStep(Math.max(high - low, 1e-3) * 1.05, 3);
   const top = Math.ceil((high * 1.02) / step) * step || (low === 0 ? step : 0);
   const bottom = Math.floor((low * 1.02) / step) * step;
   const digits = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
-  const start = samples[0].t;
-  const span = Math.max(samples[samples.length - 1].t - start, 1e-6);
+  const start = times[0];
+  const span = Math.max(times[times.length - 1] - start, 1e-6);
   const toX = (t: number) => LEFT + ((t - start) / span) * (WIDTH - LEFT - RIGHT);
   const toY = (v: number) => TOP + ((top - v) / (top - bottom)) * (HEIGHT - TOP - BOTTOM);
   const ticks = Array.from(
@@ -114,7 +123,7 @@ function Plot({
           stroke={INKS.blue}
           strokeWidth="2"
           strokeLinejoin="round"
-          points={samples.map((s, i) => `${toX(s.t).toFixed(1)},${toY(values[i]).toFixed(1)}`).join(' ')}
+          points={times.map((t, i) => `${toX(t).toFixed(1)},${toY(values[i]).toFixed(1)}`).join(' ')}
         />
         <text x={LEFT} y={HEIGHT - 5} fontSize="10" fill={INK_SOFT}>
           {start.toFixed(1)} s

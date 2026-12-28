@@ -11,11 +11,13 @@ import { pulleyPath } from '../engine/constraints';
 import { findSplittable } from '../engine/events';
 import { areDiscsTouching } from '../engine/joints';
 import { EntityIndex, linkEndLabel, linkTouches, sliderOffsets } from '../engine/links';
+import { PART_INFO, type PartOf } from '../engine/networks';
 import { computeBodyInertia } from '../engine/rigidBodyUtils';
 import type {
   BodyMotionType,
   BodyShape,
   Breakable,
+  CircuitPart,
   CurveMode,
   CurveSpec,
   EventAction,
@@ -31,6 +33,7 @@ import type {
 } from '../engine/types';
 import type { Selection } from './CanvasView';
 import { CircuitEditor } from './CircuitEditor';
+import { CircuitPartEditor } from './CircuitPartEditor';
 import { addEvent, EventList } from './EventList';
 import { FieldRegionEditor } from './FieldRegionEditor';
 import { GasBoxEditor } from './GasBoxEditor';
@@ -42,6 +45,7 @@ interface InspectorProps {
   circuitMonitor: CircuitMonitor;
   onMutateWorld: () => void;
   onDeleteSelection: (sel: NonNullable<Selection>) => void;
+  onDeleteCircuit: (part: CircuitPart) => void;
 }
 
 /** 輪の半径を変え、いまの位置で紐がちょうど張る長さにする。輪が両端に届く大きさにはしない */
@@ -131,6 +135,7 @@ export function Inspector({
   circuitMonitor,
   onMutateWorld,
   onDeleteSelection,
+  onDeleteCircuit,
 }: InspectorProps) {
   const world = worldRef.current;
   const { settings } = world;
@@ -178,6 +183,10 @@ export function Inspector({
     selection?.kind === 'circuit'
       ? world.circuits.find((c) => c.id === selection.id) ?? null
       : null;
+  const part =
+    selection?.kind === 'circuit-part'
+      ? world.circuitParts.find((p) => p.id === selection.id) ?? null
+      : null;
   const region =
     selection?.kind === 'field-region'
       ? world.fieldRegions.find((r) => r.id === selection.id) ?? null
@@ -203,10 +212,14 @@ export function Inspector({
             targetId: selection.id,
           },
         }
-      : circuit
+      : circuit || part?.kind === 'switch'
         ? {
             label: 'あとでスイッチを切り替える',
-            action: { kind: 'switch', circuitId: circuit.id, closed: !circuit.closed },
+            action: {
+              kind: 'switch',
+              circuitId: selection.id,
+              closed: !(circuit ?? (part as PartOf<'switch'>)).closed,
+            },
           }
         : (particle && !particle.gasBoxId) || body
           ? findSplittable(world, selection.id) && {
@@ -331,6 +344,7 @@ export function Inspector({
     gear ||
     gasBox ||
     circuit ||
+    part ||
     region ||
     thruster;
 
@@ -354,6 +368,8 @@ export function Inspector({
     ? '気体の箱'
     : circuit
     ? '回路'
+    : part
+    ? PART_INFO[part.kind].name
     : region
     ? '区切った場'
     : thruster
@@ -1203,6 +1219,16 @@ export function Inspector({
             circuit={circuit}
             monitor={circuitMonitor}
             onMutate={onMutateWorld}
+          />
+        )}
+
+        {part && (
+          <CircuitPartEditor
+            world={world}
+            part={part}
+            monitor={circuitMonitor}
+            onMutate={onMutateWorld}
+            onDeleteAll={() => onDeleteCircuit(part)}
           />
         )}
 

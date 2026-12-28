@@ -1,6 +1,8 @@
-import { circuitEnergy, conductorAngle, conductorCoupling, forceDirection } from '../circuits';
+import { circuitEnergy, forceDirection } from '../circuits';
+import { conductorAngle, conductorCoupling } from '../conductors';
+import { networkEnergy, partName } from '../networks';
 import { averageMagneticField, averageRegionElectricField } from '../fields';
-import type { WorldState } from '../types';
+import type { Conductor, WorldState } from '../types';
 import { formatNum, pushLeverTorque, targetSubscript, type ForceLaw } from './core';
 
 /**
@@ -246,22 +248,25 @@ const currentForce: ForceLaw = {
   id: 'current-force',
   label: '電流が受ける力',
   isCoupled: true,
-  isActive: ({ world }) => world.circuits.length > 0,
+  isActive: ({ world }) => world.circuits.length > 0 || world.circuitParts.length > 0,
   apply({ world, entities }, out) {
+    const push = (c: Conductor, current: number) => {
+      const anchor = entities.anchor(c.targetId, c.targetLocal);
+      if (!anchor) return;
+      const force = conductorCoupling(world, c, anchor) * current;
+      const angle = conductorAngle(c, anchor);
+      out.addAt(anchor, force * Math.cos(angle), force * Math.sin(angle));
+    };
     for (const circuit of world.circuits) {
-      if (!circuit.closed) continue;
-      for (const c of circuit.conductors) {
-        const anchor = entities.anchor(c.targetId, c.targetLocal);
-        if (!anchor) continue;
-        const force = conductorCoupling(world, c, anchor) * circuit.current;
-        const angle = conductorAngle(c, anchor);
-        out.addAt(anchor, force * Math.cos(angle), force * Math.sin(angle));
-      }
+      if (circuit.closed) for (const c of circuit.conductors) push(c, circuit.current);
     }
+    for (const p of world.circuitParts) if (p.kind === 'conductor') push(p.conductor, p.current);
   },
   /** コイルとコンデンサーにたまったエネルギー */
-  potential: ({ world }) => world.circuits.reduce((sum, c) => sum + circuitEnergy(c), 0),
-  isDissipative: ({ world }) => world.circuits.some((c) => c.closed),
+  potential: ({ world }) =>
+    world.circuits.reduce((sum, c) => sum + circuitEnergy(c), networkEnergy(world.circuitParts)),
+  isDissipative: ({ world }) =>
+    world.circuits.some((c) => c.closed) || world.circuitParts.length > 0,
   describe({ world, entities }, target, terms) {
     world.circuits.forEach((circuit, i) => {
       if (!circuit.closed) return;
@@ -275,6 +280,16 @@ const currentForce: ForceLaw = {
         pushLeverTorque(terms, anchor, force);
       }
     });
+    for (const p of world.circuitParts) {
+      if (p.kind !== 'conductor') continue;
+      const anchor = entities.anchor(p.conductor.targetId, p.conductor.targetLocal);
+      if (anchor?.target !== target.item) continue;
+      const coupling = conductorCoupling(world, p.conductor, anchor);
+      if (coupling === 0) continue;
+      const force = `${formatNum(coupling)}I_{\\text{${partName(p)}}}\\hat{\\mathbf{e}}_{\\text{${partName(p)}}}`;
+      terms.force.push(force);
+      pushLeverTorque(terms, anchor, force);
+    }
   },
 };
 

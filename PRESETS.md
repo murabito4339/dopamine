@@ -49,7 +49,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | ファイル名 | 英小文字とハイフン。**目次にはファイル名の順に並ぶ**ので、頭に番号を付ける（10 番台が力学、20 番台が電磁気学、30 番台が熱・統計、40 番台が座標系） |
 | `field` | 目次の大見出し。`力学` / `電磁気学` / `熱・統計` / `座標系` のどれか |
-| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
+| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `枝分かれのある回路` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
 | `presets` | プリセットの配列。この順に並ぶ |
 
 `presets` の 1 件ごとに書くもの:
@@ -99,6 +99,8 @@ function pendulumLengths(): WorldState {
 | `barOn(id, 長さ, 力の向き)` | 質点に付けた導体棒。全体の一様な磁場を使う |
 | `circuit(id, x, y, 導線の配列, { … })` | 回路。標準は 1 Ω・電源なし・スイッチは閉じている |
 | `createLoop(剛体の id, 幅, 高さ)` | 長方形の剛体のふちを一周する、四角いコイルの導線の配列。幅と高さは剛体に合わせる |
+| `part(id, 種類, [x1, y1], [x2, y2], { … })` | 枝分かれのある回路の部品。端の位置が同じものどうしがつながる。id の終わりの数字が、画面での番号になる |
+| `wires(id, [x, y], [x, y], …)` | 点を順に結ぶ導線の**配列**。`...wires(…)` と書いて加える |
 | `rotatingFrame(omega, 慣性系から見るか = false)` | 回転系の設定 |
 | `distance(a, b)` | 2 点の距離 |
 | `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
@@ -339,7 +341,7 @@ world({
 
 ### 回路と動く導線
 
-磁場の中で動く導体棒やコイルを、回路につなぐ。回路は枝分かれのない 1 つの輪で、導線を 2 本以上書くと直列になる。
+磁場の中で動く導体棒やコイルを、回路につなぐ。`circuits` の回路は枝分かれのない 1 つの輪で（枝分かれさせるときは[次の節](#枝分かれのある回路)）、導線を 2 本以上書くと直列になる。
 
 ```ts example
 world({
@@ -390,6 +392,44 @@ world({
 })
 ```
 
+### 枝分かれのある回路
+
+部品を `circuitParts` に並べる。端の位置が重なればつながり、導線には途中にもつなげる。線が交わるだけでは、つながらない。
+
+```ts example
+world({
+  circuitParts: [
+    part('E1', 'battery', [-1.5, -0.8], [-1.5, 1.2], { voltage: 6, resistance: 1 }),
+    part('S1', 'switch', [-1.5, 1.2], [-0.5, 1.2], { closed: false }),
+    part('R1', 'resistor', [-0.5, 1.2], [-0.5, -0.8], { resistance: 2 }),
+    part('C1', 'capacitor', [1, 1.2], [1, -0.8], { capacitance: 0.5 }),
+    ...wires('top', [-0.5, 1.2], [1, 1.2]),
+    ...wires('bottom', [-1.5, -0.8], [1, -0.8]),
+  ],
+  events: [
+    { id: 'on', trigger: { kind: 'time', time: 1 }, action: { kind: 'switch', circuitId: 'S1', closed: true } },
+    { id: 'pull', trigger: { kind: 'button' }, action: { kind: 'plates', partId: 'C1', separation: 2 } },
+  ],
+  settings: { gravityEnabled: false },
+})
+```
+
+| 種類 | 値（省略すると標準の値） |
+|---|---|
+| `'wire'` `'ammeter'` `'voltmeter'` | なし。電流計は直列に、電圧計は並列につなぐ |
+| `'battery'` | `voltage`, `resistance`（内部抵抗）。**2 つ目の点が正極** |
+| `'ac'` | `amplitude`, `frequency`。電圧は `amplitude` × sin(2πft) |
+| `'resistor'` | `resistance` |
+| `'capacitor'` | `capacitance`, `charge`（1 つ目の点の側の電気量）, `separation`（極板の間隔 ÷ 比誘電率が、始めの何倍か）, `separationSpeed`（1 秒に何倍動くか） |
+| `'inductor'` | `inductance`, `resistance`, `current`。相互誘導は、片方だけに `partnerId`（相手の id）と `coupling`（−1〜1）を書く |
+| `'switch'` | `closed` |
+| `'bulb'` | `resistance`（冷たいとき）, `warmCurrent`（熱くなり始める電流） |
+| `'diode'` | `forwardVoltage`。1 つ目の点から 2 つ目の点へだけ流れる |
+| `'conductor'` | `conductor`（`barOn` などで作る、磁場の中を動く導線）, `resistance` |
+
+- 端の位置は 0.2 m の倍数にそろえる。画面から足す部品も、同じ方眼に置かれる。
+- 部品の値は横に出る。縦に並べる列は 1 m ほど離すと、重ならない。
+
 ### 途中で起こすこと
 
 `events` に書く。`trigger` は決まった時刻 `{ kind: 'time', time }` か、図の右下に出るボタン `{ kind: 'button' }`。
@@ -412,7 +452,8 @@ world({
 ```
 
 - `remove` の `targetKind` は `'rope'` `'rod'` `'spring'` `'pulley'` `'hinge'` `'slider'` `'wall'`。
-- スイッチは `{ kind: 'switch', circuitId, closed }`。
+- スイッチは `{ kind: 'switch', circuitId, closed }`。`circuitId` には、1 つの輪の回路の id か、部品のスイッチの id を書く。
+- コンデンサーの極板は `{ kind: 'plates', partId, separation }`。`separation` 倍の間隔まで、`separationSpeed` の速さで動く。
 - 分けられるのは、質点と動ける長方形の剛体。長方形は縦に切れ、`ratio` は右側の割合になる。
 
 ### 万有引力

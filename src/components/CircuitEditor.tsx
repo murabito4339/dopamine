@@ -1,4 +1,5 @@
-import { conductorCoupling, positionAlong, readCircuit } from '../engine/circuits';
+import { readCircuit } from '../engine/circuits';
+import { conductorCoupling, positionAlong } from '../engine/conductors';
 import type { CircuitMonitor } from '../engine/circuitMonitor';
 import { EntityIndex, linkEndLabel } from '../engine/links';
 import type { Circuit, CircuitSource, Conductor, WorldState } from '../engine/types';
@@ -210,7 +211,7 @@ export function CircuitEditor({
   );
 }
 
-function ConductorFields({
+export function ConductorFields({
   title,
   world,
   conductor: c,
@@ -223,7 +224,7 @@ function ConductorFields({
   conductor: Conductor;
   force: number;
   onMutate: () => void;
-  onDetach: () => void;
+  onDetach?: () => void;
 }) {
   const edit = (change: () => void) => {
     change();
@@ -244,9 +245,11 @@ function ConductorFields({
     <div className="subsection space-y-2.5">
       <div className="flex items-center justify-between gap-3">
         <h3 className="font-bold">{title}</h3>
-        <button type="button" className="danger-link" onClick={onDetach}>
-          外す
-        </button>
+        {onDetach && (
+          <button type="button" className="danger-link" onClick={onDetach}>
+            外す
+          </button>
+        )}
       </div>
       <Segmented
         options={SHAPES}
@@ -334,7 +337,7 @@ function ConductorFields({
   );
 }
 
-function Row({ label, value, unit }: { label: string; value: number; unit: string }) {
+export function Row({ label, value, unit }: { label: string; value: number; unit: string }) {
   return (
     <div className="flex justify-between gap-3">
       <dt className="text-ink-soft">{label}</dt>

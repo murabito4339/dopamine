@@ -303,6 +303,63 @@ export interface Circuit {
   charge: number;
 }
 
+/** 部品ごとの値。電圧は端 1 から見た端 2 への降下、電流は端 1 から端 2 へ流れる向きが正 */
+export type PartSpec =
+  | { kind: 'wire' }
+  | { kind: 'resistor'; resistance: number }
+  /** 電流が warmCurrent (A) を超えるあたりから熱くなり、抵抗が冷たいときの resistance (Ω) より大きくなる */
+  | { kind: 'bulb'; resistance: number; warmCurrent: number }
+  /** 端 2 が正極。resistance は内部抵抗 */
+  | { kind: 'battery'; voltage: number; resistance: number }
+  | { kind: 'ac'; amplitude: number; frequency: number }
+  | {
+      kind: 'capacitor';
+      /** separation が 1 のときの電気容量 (F) */
+      capacitance: number;
+      /** 端 1 側の極板の電気量 (C)（計算が自動で更新する） */
+      charge: number;
+      /** 極板の間隔 ÷ 比誘電率を、始めの何倍か で表したもの。電気容量は capacitance ÷ separation */
+      separation: number;
+      /** separation をこの値まで、毎秒 separationSpeed ずつ変える */
+      targetSeparation: number;
+      separationSpeed: number;
+    }
+  | {
+      kind: 'inductor';
+      inductance: number;
+      /** 巻き線の抵抗 (Ω) */
+      resistance: number;
+      /** 電流 (A)（計算が自動で更新する） */
+      current: number;
+      /** 相互誘導をする相手のコイル。どちらか一方だけに書く */
+      partnerId?: string;
+      /** 結合係数 (−1〜1)。相互インダクタンスは coupling·√(L₁L₂) */
+      coupling?: number;
+    }
+  | { kind: 'switch'; closed: boolean }
+  /** 端 1 から端 2 へだけ流す。流れているときの電圧降下が forwardVoltage (V) */
+  | { kind: 'diode'; forwardVoltage: number }
+  | { kind: 'ammeter' }
+  | { kind: 'voltmeter' }
+  /** 磁場の中を動く導線。current は、直前のサブステップでの平均の電流（計算が自動で更新する） */
+  | { kind: 'conductor'; conductor: Conductor; resistance: number; current: number };
+
+export type PartKind = PartSpec['kind'];
+
+/**
+ * 枝分かれのある回路の部品。方眼の上の 2 点を結ぶ。
+ * 端の位置が重なるものどうしがつながる。導線 (wire) には、途中にもつなげる
+ */
+export type CircuitPart = {
+  id: string;
+  /** 種類ごとの番号。画面では R1, C2 のように出す */
+  label: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+} & PartSpec;
+
 export type RegionShape =
   | { kind: 'rect'; width: number; height: number }
   | { kind: 'circle'; radius: number };
@@ -335,7 +392,10 @@ export type RemovableKind =
 
 export type EventAction =
   | { kind: 'remove'; targetKind: RemovableKind; targetId: string }
+  /** circuitId は、1 つの輪の回路か、回路の部品のスイッチ */
   | { kind: 'switch'; circuitId: string; closed: boolean }
+  /** コンデンサーの極板の間隔を変え始める */
+  | { kind: 'plates'; partId: string; separation: number }
   /** 質点か長方形の剛体を 2 つに分ける */
   | {
       kind: 'split';
@@ -419,6 +479,7 @@ export interface WorldState {
   curves: WallCurve[];
   gasBoxes: GasBox[];
   circuits: Circuit[];
+  circuitParts: CircuitPart[];
   fieldRegions: FieldRegion[];
   events: WorldEvent[];
   settings: WorldSettings;

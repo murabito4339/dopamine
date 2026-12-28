@@ -21,6 +21,7 @@ export function createEmptyWorld(settings: WorldSettings): WorldState {
     curves: [],
     gasBoxes: [],
     circuits: [],
+    circuitParts: [],
     fieldRegions: [],
     events: [],
     settings,

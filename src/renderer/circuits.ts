@@ -1,15 +1,13 @@
-import {
-  conductorAngle,
-  conductorCoupling,
-  getBarEnds,
-  readCircuit,
-} from '../engine/circuits';
+import { readCircuit } from '../engine/circuits';
+import { conductorAngle, conductorCoupling, getBarEnds } from '../engine/conductors';
 import { EntityIndex, type Anchor } from '../engine/links';
+import { readNetwork } from '../engine/networkSolver';
 import { INKS } from '../engine/palette';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import type { Circuit, Conductor, RigidBody, Vec2, WorldState } from '../engine/types';
 import { worldToScreen, type Camera } from './camera';
 import { drawWireMark } from './fieldRegions';
+import { leadKey } from './networks';
 import { drawHaloText, INK, INK_SOFT, LABEL_FONT, PAPER, strokePath } from './sketch';
 
 /** 回路図と、磁場の中を動く導線を描く */
@@ -20,7 +18,7 @@ const PART = 11;
 
 const FLOW_COLOR = INKS.blue;
 /** 電流を表す点の間隔 (px) */
-const FLOW_SPACING = 24;
+export const FLOW_SPACING = 24;
 /** 点の速さの上限 (px/s) と、その半分の速さになる電流 (A) */
 const FLOW_MAX_SPEED = 240;
 const FLOW_HALF_CURRENT = 1.5;
@@ -39,21 +37,29 @@ export class CurrentFlow {
   update(world: WorldState): void {
     const dt = world.time - this.time;
     if (world !== this.world || dt < 0) this.shifts.clear();
-    else if (dt > 0 && world.circuits.length > 0) {
+    else if (dt > 0 && world.circuits.length + world.circuitParts.length > 0) {
       const entities = new EntityIndex(world);
       for (const circuit of world.circuits) {
-        const { current } = readCircuit(world, entities, circuit);
-        const speed = (FLOW_MAX_SPEED * current) / (Math.abs(current) + FLOW_HALF_CURRENT);
-        const shift = clamp(speed * dt, -FLOW_MAX_SHIFT, FLOW_MAX_SHIFT);
-        this.shifts.set(circuit.id, (this.get(circuit.id) + shift) % FLOW_SPACING);
+        this.advance(circuit.id, readCircuit(world, entities, circuit).current, dt);
+      }
+      if (world.circuitParts.length > 0) {
+        const { parts, leads } = readNetwork(world, entities);
+        parts.forEach(({ current }, id) => this.advance(id, current, dt));
+        leads.forEach(({ lead, current }, i) => this.advance(leadKey(lead.part.id, i), current, dt));
       }
     }
     this.world = world;
     this.time = world.time;
   }
 
-  get(circuitId: string): number {
-    return this.shifts.get(circuitId) ?? 0;
+  private advance(key: string, current: number, dt: number): void {
+    const speed = (FLOW_MAX_SPEED * current) / (Math.abs(current) + FLOW_HALF_CURRENT);
+    const shift = clamp(speed * dt, -FLOW_MAX_SHIFT, FLOW_MAX_SHIFT);
+    this.shifts.set(key, (this.get(key) + shift) % FLOW_SPACING);
+  }
+
+  get(key: string): number {
+    return this.shifts.get(key) ?? 0;
   }
 }
 
@@ -61,24 +67,25 @@ export class CurrentFlow {
  * 折れ線に沿って点を並べる。points[fixedIndex] から測った位置に置くので、
  * 導線が動いて線の長さが変わっても、点の速さは変わらない
  */
-function drawFlow(
+export function drawFlow(
   ctx: CanvasRenderingContext2D,
   points: readonly Vec2[],
   fixedIndex: number,
-  shift: number
+  shift: number,
+  spacing = FLOW_SPACING
 ): void {
   const arcs = [0];
   for (let i = 1; i < points.length; i++) {
     arcs.push(arcs[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y));
   }
-  const first = (arcs[fixedIndex] + shift) % FLOW_SPACING;
-  let s = first < 0 ? first + FLOW_SPACING : first;
+  const first = (arcs[fixedIndex] + shift) % spacing;
+  let s = first < 0 ? first + spacing : first;
   ctx.fillStyle = FLOW_COLOR;
   ctx.strokeStyle = PAPER;
   ctx.lineWidth = 2;
   for (let i = 1; i < points.length; i++) {
     const [a, b] = [points[i - 1], points[i]];
-    for (; s < arcs[i]; s += FLOW_SPACING) {
+    for (; s < arcs[i]; s += spacing) {
       const t = (s - arcs[i - 1]) / (arcs[i] - arcs[i - 1]);
       ctx.beginPath();
       ctx.arc(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, 3, 0, Math.PI * 2);
@@ -133,12 +140,13 @@ function coilHalfWidth(anchor: Anchor, nx: number, ny: number, cam: Camera): num
   );
 }
 
-/** 導線を描き、回路図からの線をつなぐ 2 点を返す */
-function drawConductor(
-  ctx: CanvasRenderingContext2D,
+/** 導線を描き、線をつなぐ 2 点を返す。ctx が null なら、点だけを求める */
+export function drawConductor(
+  ctx: CanvasRenderingContext2D | null,
   c: Conductor,
   anchor: Anchor,
-  frame: CircuitFrame,
+  /** つなぐ相手の、画面上の横の位置 */
+  middle: number,
   current: number,
   selected: boolean,
   at: (p: Vec2) => Vec2,
@@ -147,6 +155,7 @@ function drawConductor(
   if (c.shape.kind === 'bar') {
     const ends = getBarEnds(c, anchor);
     const [from, to] = [at(ends.start), at(ends.end)];
+    if (!ctx) return [from, to];
     ctx.lineCap = 'round';
     strokePath(ctx, [from, to], INK, selected ? 7 : 5);
     strokePath(ctx, [from, to], anchor.target.color, selected ? 3 : 2.5);
@@ -158,7 +167,7 @@ function drawConductor(
     const p = at(anchor);
     // 電流が流れていないときは、何も入っていない円にする
     const flow = Math.abs(current) < 1e-4 ? 0 : current * (c.shape.outward ? 1 : -1);
-    drawWireMark(ctx, p.x, p.y, selected ? 9 : 8, flow, INK);
+    if (ctx) drawWireMark(ctx, p.x, p.y, selected ? 9 : 8, flow, INK);
     return [p, p];
   }
 
@@ -173,11 +182,10 @@ function drawConductor(
       x: anchor.x + side * half * nx + layer * gap * Math.cos(angle),
       y: anchor.y + side * half * ny + layer * gap * Math.sin(angle),
     });
-  for (let i = 0; i < turns; i++) {
+  for (let i = 0; ctx && i < turns; i++) {
     const layer = i - (turns - 1) / 2;
     strokePath(ctx, [edge(-1, layer), edge(1, layer)], selected ? INK : COIL_COLOR, 2);
   }
-  const middle = (frame.left + frame.right) / 2;
   const [near, far] = [edge(-1, 0), edge(1, 0)].sort((a, b) => a.x - b.x);
   // 回路図が真上か真下にあれば両端から、離れていれば近い側の端から、線を引き出す
   if (near.x < middle && middle < far.x) return [near, far];
@@ -332,7 +340,7 @@ export function drawCircuits(
 
     const wires = circuit.conductors.flatMap((c) => {
       const anchor = entities.anchor(c.targetId, c.targetLocal);
-      return anchor ? [drawConductor(ctx, c, anchor, frame, reading.current, selected, at, cam)] : [];
+      return anchor ? [drawConductor(ctx, c, anchor, (left + right) / 2, reading.current, selected, at, cam)] : [];
     });
     // 引き出し線が交差しないように、正の電流が上がる辺（電源のある辺）を選ぶ
     const isMirrored = wires.length > 0 && wires[0][0].x > wires[wires.length - 1][1].x + 1;

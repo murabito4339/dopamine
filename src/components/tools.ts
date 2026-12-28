@@ -1,6 +1,10 @@
-import type { FrameKind } from '../engine/types';
+import type { FrameKind, PartKind } from '../engine/types';
+
+/** 回路の部品を置くツール */
+export type PartTool = `part-${PartKind}`;
 
 export type ToolType =
+  | PartTool
   | 'select'
   | 'velocity'
   | 'particle'
@@ -123,6 +127,12 @@ const MECHANICS_GROUPS: ToolGroup[] = [
   },
 ];
 
+const partTool = (kind: PartKind, label: string, note?: string): ToolMeta => ({
+  id: `part-${kind}`,
+  label,
+  hint: `ドラッグで方眼の 2 点を結ぶ。端が重なった部品どうしがつながる${note ? `。${note}` : ''}`,
+});
+
 const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
   {
     title: '電荷',
@@ -179,6 +189,23 @@ const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
         hint: 'クリックで、剛体のふちを一周する四角いコイルを配置。磁場に出入りすると電流が流れる',
       },
       { id: 'circuit', label: '回路', hint: 'クリックで抵抗・コイル・コンデンサー・電源の回路を配置' },
+    ],
+  },
+  {
+    title: '回路の部品（枝分かれできる）',
+    tools: [
+      partTool('wire', '導線'),
+      partTool('battery', '電池', 'ドラッグした先が正極になる'),
+      partTool('ac', '交流電源'),
+      partTool('resistor', '抵抗'),
+      partTool('capacitor', 'コンデンサ'),
+      partTool('inductor', 'コイル'),
+      partTool('switch', 'スイッチ'),
+      partTool('bulb', '電球'),
+      partTool('diode', 'ダイオード', '電流は、ドラッグした向きにだけ流れる'),
+      partTool('ammeter', '電流計', '測りたい部品と直列につなぐ'),
+      partTool('voltmeter', '電圧計', '測りたい部品と並列につなぐ'),
+      partTool('conductor', '動く導線', '近くの物体に導体棒が付き、物体がなければ質点ごと置く'),
     ],
   },
 ];

@@ -2,6 +2,7 @@ import { CircuitSolver } from './circuits';
 import type { ForceBuffer } from './forces';
 import { GasSolver } from './gasSolver';
 import type { EntityIndex } from './links';
+import { NetworkSolver } from './networkSolver';
 import type { ForceProbe } from './probe';
 import type { WallLine, WorldState } from './types';
 
@@ -39,6 +40,9 @@ export function createSubsystems(
 ): Subsystem[] {
   const out: Subsystem[] = [];
   if (world.circuits.length > 0) out.push(new CircuitSolver(world, entities, invInertias, subDt));
+  if (world.circuitParts.length > 0) {
+    out.push(new NetworkSolver(world, entities, invInertias, subDt));
+  }
   if (world.gasBoxes.length > 0) out.push(new GasSolver(world, subDt));
   return out;
 }

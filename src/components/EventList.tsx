@@ -1,4 +1,5 @@
 import { describeAction, isPending } from '../engine/events';
+import { MIN_SEPARATION } from '../engine/networks';
 import type { EventAction, WorldEvent, WorldState } from '../engine/types';
 import { NumberField, Segmented, SliderField } from './ui';
 
@@ -101,6 +102,15 @@ function EventFields({
           )}
           {action.kind === 'split' && (
             <SplitFields world={world} action={action} onMutate={onMutate} />
+          )}
+          {action.kind === 'plates' && (
+            <NumberField
+              label="極板の間隔 (始めの何倍)"
+              value={action.separation}
+              step={0.5}
+              min={MIN_SEPARATION}
+              onChange={(v) => edit(() => (action.separation = Math.max(MIN_SEPARATION, v)))}
+            />
           )}
         </>
       )}

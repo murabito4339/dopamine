@@ -1,8 +1,19 @@
-import { averageMagneticField } from './fields';
+import {
+  conductorAngle,
+  conductorCoupling,
+  expectedSupport,
+  positionAlong,
+  refreshWire,
+  resolveWire,
+  wireAcceleration,
+  wireResponse,
+  wireSpeed,
+  type MovingWire,
+} from './conductors';
 import type { ForceBuffer } from './forces';
-import { refreshAnchor, type Anchor, type EntityIndex } from './links';
+import type { EntityIndex } from './links';
 import type { EnergyFlow, Subsystem } from './subsystems';
-import type { Circuit, Conductor, Particle, RigidBody, Vec2, WorldState } from './types';
+import type { Circuit, Conductor, WorldState } from './types';
 
 /**
  * 回路と、磁場の中を動く導線。
@@ -26,50 +37,10 @@ interface CircuitWork {
 /** コイルがない回路の、抵抗の下限 (Ω)。0 では電流が決まらない */
 const MIN_RESISTANCE = 1e-3;
 
-/** 導線がいま力を受ける向き (rad)。anchor は取り付け点 */
-export function conductorAngle(c: Conductor, anchor: Anchor): number {
-  return c.turnsWithBody && anchor.kind === 'body'
-    ? c.angle + (anchor.target as RigidBody).angle
-    : c.angle;
-}
-
-/** 導体棒の両端。正の電流は start から end へ流れる（磁場が手前向きのとき、力は angle の向き） */
-export function getBarEnds(c: Conductor, anchor: Anchor): { start: Vec2; end: Vec2 } {
-  const half = c.shape.kind === 'bar' ? c.shape.length / 2 : 0;
-  const angle = conductorAngle(c, anchor);
-  const dx = -Math.sin(angle) * half;
-  const dy = Math.cos(angle) * half;
-  return {
-    start: { x: anchor.x - dx, y: anchor.y - dy },
-    end: { x: anchor.x + dx, y: anchor.y + dy },
-  };
-}
-
-/**
- * 起電力と速度、力と電流を結ぶ比 Bℓ (T·m)。コイルでは 2πNrB。
- * 導体棒の一部だけが区切った磁場に入っているときは、棒に沿って平均した磁場を使う
- * （力は、入っている部分ではなく棒の中心にかかるものとする）。
- */
-export function conductorCoupling(world: WorldState, c: Conductor, anchor: Anchor): number {
-  if (c.shape.kind === 'coil') {
-    return 2 * Math.PI * c.shape.turns * c.shape.radius * (c.field ?? 0);
-  }
-  // 紙面に垂直な導線にかかる磁場は紙面に平行なので、紙面に垂直な磁場は使わない
-  if (c.shape.kind === 'wire') return (c.field ?? 0) * c.shape.length;
-  if (c.field !== undefined) return c.field * c.shape.length;
-  const { start, end } = getBarEnds(c, anchor);
-  return averageMagneticField(world, start, end) * c.shape.length;
-}
-
 /** コイルとコンデンサーにたまったエネルギー (J) */
 export function circuitEnergy(c: Circuit): number {
   const magnetic = c.closed ? 0.5 * c.inductance * c.current * c.current : 0;
   return magnetic + (c.capacitance ? (c.charge * c.charge) / (2 * c.capacitance) : 0);
-}
-
-/** 導線の向きに測った位置 */
-export function positionAlong(c: Conductor, point: Vec2): number {
-  return point.x * Math.cos(c.angle) + point.y * Math.sin(c.angle);
 }
 
 function sourceVoltage(circuit: Circuit, entities: EntityIndex, time: number): number {
@@ -140,30 +111,9 @@ export function readCircuit(
   };
 }
 
-/** 計算用に解決した導線 */
-interface Wire {
-  conductor: Conductor;
-  anchor: Anchor;
-  /** Bℓ。サブステップの始めの位置で決める */
-  coupling: number;
-  /** 正の電流が受ける力の向き */
-  ex: number;
-  ey: number;
-  /** 動ける物体に付いているか */
-  isFree: boolean;
-  /** 重心から取り付け点へのベクトルと、力の向きの外積 */
-  lever: number;
-  invMass: number;
-  invInertia: number;
-  /** このサブステップの始めの速さ */
-  startSpeed: number;
-  /** 支えがなければ、このサブステップの終わりになるはずの速さ */
-  expectedSpeed: number;
-}
-
 interface Loop {
   circuit: Circuit;
-  wires: Wire[];
+  wires: MovingWire[];
   /** 起電力を決める速さで、終わりの速さが占める割合。残りは始めの速さ */
   weight: number;
 }
@@ -182,30 +132,9 @@ export class CircuitSolver implements Subsystem {
     this.loops = world.circuits.map((circuit) => ({
       circuit,
       weight: 1,
-      wires: circuit.conductors.flatMap((conductor): Wire[] => {
-        const anchor = entities.anchor(conductor.targetId, conductor.targetLocal);
-        if (!anchor) return [];
-        const { target } = anchor;
-        const isFree =
-          target.mass > 0 &&
-          (anchor.kind === 'particle'
-            ? !(target as Particle).isFixed
-            : (target as RigidBody).motionType === 'dynamic');
-        return [
-          {
-            conductor,
-            anchor,
-            coupling: 0,
-            ex: 0,
-            ey: 0,
-            isFree,
-            lever: 0,
-            invMass: isFree ? 1 / target.mass : 0,
-            invInertia: isFree && anchor.kind === 'body' ? invInertias[anchor.index] : 0,
-            startSpeed: 0,
-            expectedSpeed: 0,
-          },
-        ];
+      wires: circuit.conductors.flatMap((conductor): MovingWire[] => {
+        const wire = resolveWire(conductor, entities, invInertias);
+        return wire ? [wire] : [];
       }),
     }));
   }
@@ -217,11 +146,10 @@ export class CircuitSolver implements Subsystem {
       const { circuit, wires } = loop;
       const kicks: number[] = [];
       for (const w of wires) {
-        refreshAnchor(w.anchor);
+        refreshWire(w);
         w.coupling = conductorCoupling(this.world, w.conductor, w.anchor);
-        this.refresh(w);
-        w.startSpeed = this.speed(w);
-        kicks.push(this.acceleration(w, forces) * dt);
+        w.startSpeed = wireSpeed(w);
+        kicks.push(wireAcceleration(w, forces) * dt);
       }
 
       if (!circuit.closed) {
@@ -235,10 +163,7 @@ export class CircuitSolver implements Subsystem {
         loop.weight = weight;
         let emf = 0;
         wires.forEach((w, i) => {
-          // 床や紐に支えられていれば、力がかかっても速さは変わらない。直前の支えの分を見込む。
-          // はね返りのような急な変化は続かないので、力の分を超えては見込まない
-          const limit = Math.abs(kicks[i]);
-          const support = Math.max(-limit, Math.min(limit, w.conductor.reaction ?? 0));
+          const support = expectedSupport(w, kicks[i]);
           emf -= w.coupling * (w.startSpeed + weight * (kicks[i] + support));
         });
         circuit.current =
@@ -258,8 +183,8 @@ export class CircuitSolver implements Subsystem {
     for (const { circuit, wires } of this.loops) {
       if (!circuit.closed || circuit.inductance <= 0) continue;
       // 見込みの速さを使うと、電流が少しずつずれていく
-      for (const w of wires) this.refresh(w);
-      const speeds = wires.map((w) => this.speed(w));
+      for (const w of wires) refreshWire(w);
+      const speeds = wires.map((w) => wireSpeed(w));
       const source = sourceVoltage(circuit, this.entities, time + dt / 2);
       const inductance = Math.max(circuit.inductance, dt * dt * this.selfCoupling(wires));
       const previous = circuit.current;
@@ -281,13 +206,13 @@ export class CircuitSolver implements Subsystem {
     const { dt } = this;
     for (const { circuit, wires, weight } of this.loops) {
       for (const w of wires) {
-        this.refresh(w);
+        refreshWire(w);
         // 力だけなら変わるはずだった速さとの差が、支え（拘束と接触）の分
-        w.conductor.reaction = this.speed(w) - w.expectedSpeed;
+        w.conductor.reaction = wireSpeed(w) - w.expectedSpeed;
       }
       if (!circuit.closed || circuit.inductance > 0) continue;
       // 床に当たるなどして見込みと違う速さになったときも、実際の動きに合わせる
-      const speeds = wires.map((w) => w.startSpeed + weight * (this.speed(w) - w.startSpeed));
+      const speeds = wires.map((w) => w.startSpeed + weight * (wireSpeed(w) - w.startSpeed));
       const source = sourceVoltage(circuit, this.entities, time + dt / 2);
       const current =
         (source + this.emf(wires, speeds) - capacitorVoltage(circuit)) /
@@ -309,7 +234,7 @@ export class CircuitSolver implements Subsystem {
   /** 電流 current が dt のあいだ流れた分の、電気量とエネルギーの出入り */
   private record(
     circuit: Circuit,
-    wires: Wire[],
+    wires: MovingWire[],
     speeds: number[],
     source: number,
     current: number
@@ -323,51 +248,17 @@ export class CircuitSolver implements Subsystem {
     });
   }
 
-  private emf(wires: Wire[], speeds: number[]): number {
+  private emf(wires: MovingWire[], speeds: number[]): number {
     return wires.reduce((sum, w, i) => sum - w.coupling * speeds[i], 0);
   }
 
-  private refresh(w: Wire): void {
-    refreshAnchor(w.anchor);
-    const angle = conductorAngle(w.conductor, w.anchor);
-    w.ex = Math.cos(angle);
-    w.ey = Math.sin(angle);
-    w.lever = w.anchor.rx * w.ey - w.anchor.ry * w.ex;
-  }
-
-  private speed(w: Wire): number {
-    return w.anchor.vx * w.ex + w.anchor.vy * w.ey;
-  }
-
-  /** forces だけで生じる、導線の向きの加速度 */
-  private acceleration(w: Wire, forces: ForceBuffer): number {
-    if (!w.isFree) return 0;
-    const i = w.anchor.index;
-    if (w.anchor.kind === 'particle') {
-      return (forces.particleFx[i] * w.ex + forces.particleFy[i] * w.ey) * w.invMass;
-    }
-    return (
-      (forces.bodyFx[i] * w.ex + forces.bodyFy[i] * w.ey) * w.invMass +
-      forces.bodyTorque[i] * w.invInertia * w.lever
-    );
-  }
-
   /** 1 A 流したときの、i 番目の導線の加速度。同じ物体に付いた導線の力も合わせる */
-  private response(wires: Wire[], i: number): number {
-    const self = wires[i];
-    let sum = 0;
-    for (const w of wires) {
-      if (w.anchor.target !== self.anchor.target) continue;
-      sum +=
-        w.coupling *
-        ((w.ex * self.ex + w.ey * self.ey) * self.invMass +
-          w.lever * self.lever * self.invInertia);
-    }
-    return sum;
+  private response(wires: MovingWire[], i: number): number {
+    return wires.reduce((sum, w) => sum + wireResponse(wires[i], w), 0);
   }
 
   /** Σ (Bℓ)²/m。1 A の電流が受ける力で、起電力が変わる速さ */
-  private selfCoupling(wires: Wire[]): number {
+  private selfCoupling(wires: MovingWire[]): number {
     return wires.reduce((sum, w, i) => sum + w.coupling * this.response(wires, i), 0);
   }
 }

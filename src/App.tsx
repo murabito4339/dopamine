@@ -10,9 +10,10 @@ import type { ToolType } from './components/tools';
 import { removeGasBox } from './engine/gas';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
 import { removeEntity } from './engine/links';
+import { connectedParts } from './engine/networks';
 import { createPresetWorld, PRESETS } from './engine/presets';
 import { RunRecorder } from './engine/recorder';
-import type { FrameKind, WorldState } from './engine/types';
+import type { CircuitPart, FrameKind, WorldState } from './engine/types';
 import { importWorld } from './engine/worldFile';
 import type { Camera } from './renderer/drawWorld';
 
@@ -173,6 +174,8 @@ export default function App() {
       world.gears = world.gears.filter((g) => g.id !== sel.id);
     } else if (sel.kind === 'circuit') {
       world.circuits = world.circuits.filter((c) => c.id !== sel.id);
+    } else if (sel.kind === 'circuit-part') {
+      world.circuitParts = world.circuitParts.filter((p) => p.id !== sel.id);
     } else if (sel.kind === 'field-region') {
       world.fieldRegions = world.fieldRegions.filter((r) => r.id !== sel.id);
     } else if (sel.kind === 'gas-box') {
@@ -180,6 +183,14 @@ export default function App() {
     } else if (sel.kind === 'thruster') {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
     }
+    setSelection(null);
+    handleWorldMutated();
+  };
+
+  const handleDeleteCircuit = (part: CircuitPart) => {
+    const world = worldRef.current;
+    const removed = new Set(connectedParts(world.circuitParts, part));
+    world.circuitParts = world.circuitParts.filter((p) => !removed.has(p));
     setSelection(null);
     handleWorldMutated();
   };
@@ -277,6 +288,7 @@ export default function App() {
                   sel?.kind === 'gear' ||
                   sel?.kind === 'gas-box' ||
                   sel?.kind === 'circuit' ||
+                  sel?.kind === 'circuit-part' ||
                   sel?.kind === 'field-region';
                 // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
                 const staysInAnalysis =
@@ -359,8 +371,12 @@ export default function App() {
               <MathPanel
                 analysis={analysis}
                 energyHistory={energyHistory}
-                selectedKind={selection?.kind === 'circuit' ? 'circuit' : selectedEntryKind}
-                selectedId={selection?.kind === 'circuit' ? selection.id : selectedEntryId}
+                selectedKind={
+                  selection?.kind === 'circuit' || selection?.kind === 'circuit-part'
+                    ? selection.kind
+                    : selectedEntryKind
+                }
+                selectedId={selection?.id ?? null}
                 onSelectEntry={(kind, id) => setSelection({ kind, id })}
               />
             ) : (
@@ -370,6 +386,7 @@ export default function App() {
                 circuitMonitor={recorder.circuits}
                 onMutateWorld={handleWorldMutated}
                 onDeleteSelection={handleDeleteSelection}
+                onDeleteCircuit={handleDeleteCircuit}
               />
             )}
           </div>

@@ -7,8 +7,8 @@
 
 物を置いて動かし、運動方程式と保存量を同時に見られる、教育用の 2 次元の物理サンドボックス。
 
-- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、1 つの輪の回路と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）。
-- **扱わない**: 電磁場そのものの時間変化（電磁波）、枝分かれのある回路、手書きの曲線。
+- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、回路（枝分かれ、過渡現象、交流、相互誘導、電球とダイオード）と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）。
+- **扱わない**: 電磁場そのものの時間変化（電磁波）、部品の温度の時間変化、手書きの曲線。
 - **動く場所**: GitHub Pages。サーバーを持たず、すべてブラウザの中で完結する。
 - **技術**: TypeScript（`strict`）、React、Vite、Tailwind CSS v4、Canvas 2D、KaTeX。
 
@@ -43,7 +43,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `types.ts` | すべての要素の型 |
 | `solver.ts` | 1 フレームを進める手順。質点と壁・曲線の接触 |
 | `subsystems.ts` | 力学の外の仕組み（気体・回路）が、1 フレームの手順に加わる入口 |
-| `events.ts` | 途中で起こすこと。切る・スイッチ・分裂 |
+| `events.ts` | 途中で起こすこと。切る・スイッチ・極板・分裂 |
 | `worldFile.ts` | 空のワールドと、JSON の読み込み |
 | `forces/` | 力の法則。分野ごとに 1 ファイル |
 | `constraints.ts` | 位置の拘束（棒・紐・滑車・スライダー） |
@@ -52,7 +52,9 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `breakage.ts` | 接続にかかる力の記録と破断 |
 | `gas.ts`, `gasSolver.ts`, `gasMonitor.ts` | 気体の箱、壁とピストンの計算、その統計 |
 | `fields.ts` | 区切った電場と磁場 |
-| `circuits.ts`, `circuitMonitor.ts` | 回路の電流と動く導線、計器の読みの記録 |
+| `circuits.ts`, `circuitMonitor.ts` | 1 つの輪の回路、計器の読みの記録 |
+| `networks.ts`, `networkSolver.ts`, `networkEquations.ts` | 枝分かれのある回路の部品とつながり方、電流の計算と読み、キルヒホッフの法則の式 |
+| `conductors.ts`, `matrix.ts` | 磁場の中を動く導線（2 種類の回路に共通）、連立 1 次方程式 |
 | `links.ts`, `rigidBodyUtils.ts`, `curveUtils.ts` | 接続点、剛体の形と慣性モーメント、曲線の点 |
 | `equations.ts` | 運動方程式の LaTeX |
 | `totals.ts`, `probe.ts`, `recorder.ts` | 保存量の合計、原因ごとの力積と仕事の計測、記録 |
@@ -66,14 +68,14 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | ファイル | 役割 |
 |---|---|
 | `renderer/drawWorld.ts` | 図の全体 |
-| `renderer/sketch.ts`, `mechanisms.ts`, `circuits.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、回路図と導線、力の矢印、座標の変換 |
+| `renderer/sketch.ts`, `mechanisms.ts`, `circuits.ts`, `networks.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、1 つの輪の回路図と導線、枝分かれのある回路、力の矢印、座標の変換 |
 | `renderer/fieldLines.ts`, `fieldRegions.ts` | 電気力線・等電位線・磁力線、区切った場と ⊙⊗ の記号 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
 | `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
 | `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
-| `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |
+| `components/Inspector.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |
 | `components/ui.tsx`, `axis.ts` | 設定パネルの部品、グラフの目盛り |
 
 ## 4. 要素を足す場所
@@ -84,6 +86,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | 速度に垂直で仕事をしない力 | 磁場やコリオリ力のように、`addGyration` で加える。普通の力として足すと、エネルギーがずれる |
 | 物体の速度とまとめて解く力 | `ForceLaw` に `isCoupled` を付ける。ほかの力を合計した後に大きさを決めてから加える（回路の電流が受ける力） |
 | 力学とは別の状態を持つ仕組み（気体・回路など） | `Subsystem` を実装して `subsystems.ts` に加える。使わない段階は書かない。エネルギーの出入りは `energyFlows` で返せば、内訳に出る |
+| 回路の部品 | `types.ts` の `PartSpec`、`networks.ts` の `PART_INFO` と標準の値、`networkSolver.ts` に電流と電圧の関係と熱、`networkEquations.ts` に式の項、`renderer/networks.ts` に記号、`CircuitPartEditor.tsx` に設定 |
 | 途中で起こすこと | `types.ts` の `EventAction` に種類を足し、`events.ts` に実行・名前・相手がいるかの確認を書く |
 | 位置の拘束 | `constraints.ts` に $C(q)$ とその勾配として加える |
 | 速度・回転の拘束 | `joints.ts` の `JointSolver` に加え、まとめて反復して解く |
@@ -123,12 +126,22 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 
 ### 回路
 
-- 回路は 1 つの輪で、$L\dot I = E - RI - Q/C - \sum B\ell v$ に従う。`Conductor.angle` は、正の電流が受ける力の向き。
+- 1 つの輪の回路は、$L\dot I = E - RI - Q/C - \sum B\ell v$ に従う。`Conductor.angle` は、正の電流が受ける力の向き。
 - 電流の流れの点（`CurrentFlow`）は、ワールドの時刻と電流から進める表示だけのもの。進んだ距離を JSON に入れない。
 - 電流と速度を**まとめて解く**（`solveCurrents`）。順番に解くと、抵抗が小さいときに発散する。
 - 床や紐に支えられた導線では、直前のサブステップの支えの分を見込む。見込まないと、止まっている棒に電流が流れ続ける。
 - 熱と電気量は、衝突まで済んだ**サブステップの終わりの速さ**で決める（`finish`）。途中の速さで決めると、エネルギーの収支がずれていく。コイルのある回路の電流だけは、実際に動いた距離に合わせるため、衝突の前に進める（`advance`）。
+- 回路は 2 種類ある。`circuits` は 1 つの輪で、回路図の形は自動で決まる。`circuitParts` は部品を方眼に置いて結び、枝分かれできる。前からのプリセットと JSON の動きを変えないため、1 つの輪も残してある。
 - 滑車で重さをはかるときは、`Pulley.radius` を付ける。点の滑車は紐が斜めに引くので、つり合いが数 % ずれる。
+
+### 枝分かれのある回路
+
+- つながり方は JSON に持たず、端の位置から毎回求める（`connectParts`）。導線・電流計・閉じたスイッチの両端は、同じ節点にまとめる。
+- 節点の電位を連立方程式で解く。電流は端 1 から端 2 へ、電圧は端 1 から見た端 2 への降下を正とする。電源の端子電圧だけは、画面に出すときに符号を返す（`shownVoltage`）。
+- 時間は 2 段の陰的な方法 (SDIRK2) で進める。1 次の後退オイラー法では電気振動がすぐ弱まり、台形則では、抵抗のない所の放電で電流が 1 刻みごとに振動する。
+- 動く導線の電流は、衝突の前に速さとまとめて解き（`beforeKick`）、電気量と熱は、終わりの速さで解き直して決める（`finish`）。
+- ダイオードは「流れる・流れない」の組み合わせを、電球は電圧と電流の曲線の接線を、答えが合うまで直して解く。
+- 抵抗のない所での充電や、電流の流れるコイルを切ったときの火花では、一瞬でエネルギーが失われる。これは「一瞬の放電で出た熱」として内訳に出し、「計算の誤差」と分ける。
 
 ### 区切った場
 

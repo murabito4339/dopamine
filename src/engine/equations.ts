@@ -1,5 +1,6 @@
 import { hasBreakableLinks } from './breakage';
-import { conductorCoupling, forceDirection } from './circuits';
+import { forceDirection } from './circuits';
+import { conductorCoupling } from './conductors';
 import { getParticlePhysicalRadius } from './collision';
 import {
   anchorSubscript,
@@ -13,6 +14,7 @@ import {
 } from './forces';
 import { areDiscsTouching } from './joints';
 import { EntityIndex, type Anchor } from './links';
+import { networkEquations } from './networkEquations';
 import { computeBodyInertia } from './rigidBodyUtils';
 import { measureTotals } from './totals';
 import { INKS } from './palette';
@@ -20,7 +22,7 @@ import type { Circuit, Particle, Vec2, WallCurve, WorldState } from './types';
 
 export interface EquationEntry {
   id: string;
-  kind: 'particle' | 'body' | 'circuit';
+  kind: 'particle' | 'body' | 'circuit' | 'circuit-part';
   label: string;
   color: string;
   latex: string;
@@ -293,6 +295,13 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     color: INKS.charcoal,
     latex: describeCircuit(world, ctx.entities, c, `${i + 1}`),
   }));
+  const networkEqs: EquationEntry[] = networkEquations(world, ctx.entities).map((eq) => ({
+    id: eq.partId,
+    kind: 'circuit-part',
+    label: eq.label,
+    color: INKS.charcoal,
+    latex: eq.latex,
+  }));
 
   return {
     kineticEnergy: totals.kinetic,
@@ -301,6 +310,6 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     elasticEnergy: totals.elastic,
     totalEnergy: totals.energy,
     hasNonConservativeForces,
-    equations: [...particleEqs, ...bodyEqs, ...circuitEqs],
+    equations: [...particleEqs, ...bodyEqs, ...circuitEqs, ...networkEqs],
   };
 }

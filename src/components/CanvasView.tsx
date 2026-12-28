@@ -27,17 +27,27 @@ import {
   worldToLocal,
   type LinkEnd,
 } from '../engine/links';
+import {
+  connectedParts,
+  defaultSpec,
+  GRID_STEP,
+  nextPartLabel,
+  snapToGrid,
+} from '../engine/networks';
 import { INKS, OBJECT_COLORS } from '../engine/palette';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import type { RunRecorder } from '../engine/recorder';
 import type {
   BodyShape,
   Circuit,
+  CircuitPart,
   Conductor,
   CurveMode,
   HingeJoint,
   LinkEnds,
   Particle,
+  PartKind,
+  PartSpec,
   Pulley,
   RigidBody,
   Thruster,
@@ -61,6 +71,7 @@ import {
   type Camera,
 } from '../renderer/drawWorld';
 import { ForceScale } from '../renderer/forceArrows';
+import { partPath } from '../renderer/networks';
 import type { ToolType } from './tools';
 import { Segmented } from './ui';
 
@@ -77,6 +88,7 @@ export type Selection =
   | { kind: 'thruster'; id: string }
   | { kind: 'gas-box'; id: string }
   | { kind: 'circuit'; id: string }
+  | { kind: 'circuit-part'; id: string }
   | { kind: 'field-region'; id: string }
   | null;
 
@@ -111,6 +123,12 @@ const CURVE_MODE_OPTIONS: { value: CurveMode; label: string }[] = [
 
 /** 箱を置いたときの粒子の数 */
 const DEFAULT_GAS_COUNT = 80;
+
+/** 回路の部品の端と、ドラッグを始めたときの位置 */
+interface PartEnd extends Vec2 {
+  part: CircuitPart;
+  end: 1 | 2;
+}
 
 /** 剛体の重心に接続点を吸着させる距離 (px) */
 const CENTER_SNAP_PX = 10;
@@ -280,6 +298,10 @@ export function CanvasView({
   /** ドラッグ中の回路図と、つかんだ点から中心までのずれ */
   const circuitDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
   const regionDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
+  /** 置いている途中の回路の部品。端は方眼に合わせてある */
+  const partDrawingRef = useRef<{ kind: PartKind; start: Vec2; end: Vec2 } | null>(null);
+  /** ドラッグ中の回路の部品の端。どれも同じだけ動かす */
+  const partDraggingRef = useRef<{ from: Vec2; ends: PartEnd[]; shift: Vec2 } | null>(null);
 
   const [cursorClass, setCursorClass] = useState('cursor-crosshair');
   const [chainCount, setChainCount] = useState(0);
@@ -313,6 +335,7 @@ export function CanvasView({
     fieldDrawingRef.current = null;
     jointDraggingRef.current = null;
     areaDrawingRef.current = null;
+    partDrawingRef.current = null;
     aimingRef.current = null;
     setChainCount(0);
 
@@ -479,6 +502,10 @@ export function CanvasView({
           previewType = 'wall';
           previewStartWorld = wallDrawingRef.current.start;
           previewEndWorld = wallDrawingRef.current.end;
+        } else if (partDrawingRef.current) {
+          previewType = 'wall';
+          previewStartWorld = partDrawingRef.current.start;
+          previewEndWorld = partDrawingRef.current.end;
         } else if (areaDrawingRef.current) {
           previewType = 'area';
           previewStartWorld = areaDrawingRef.current.start;
@@ -518,6 +545,7 @@ export function CanvasView({
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           selectedGasBoxId: sel?.kind === 'gas-box' ? sel.id : null,
           selectedCircuitId: sel?.kind === 'circuit' ? sel.id : null,
+          selectedPartId: sel?.kind === 'circuit-part' ? sel.id : null,
           selectedRegionId: sel?.kind === 'field-region' ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
@@ -760,6 +788,37 @@ export function CanvasView({
       }
     }
     return null;
+  };
+
+  /** 部品の端。すでにある端が近ければ、方眼よりもそちらに合わせる */
+  const snapPartEnd = (p: Vec2): Vec2 => {
+    const reach = Math.min(GRID_STEP / 2, 12 / cameraRef.current.pixelsPerMeter);
+    const near = worldRef.current.circuitParts
+      .flatMap((part) => [{ x: part.x1, y: part.y1 }, { x: part.x2, y: part.y2 }])
+      .find((end) => Math.hypot(end.x - p.x, end.y - p.y) < reach);
+    return near ?? snapToGrid(p);
+  };
+
+  const hitTestPart = (sx: number, sy: number): CircuitPart | null => {
+    const world = worldRef.current;
+    if (world.circuitParts.length === 0) return null;
+    const { width, height } = sizeRef.current;
+    const cam = cameraRef.current;
+    const entities = new EntityIndex(world);
+    const at = (p: Vec2) => worldToScreen(p.x, p.y, cam, width, height);
+    const distanceTo = (part: CircuitPart) => {
+      const path = partPath(part, entities, at, cam);
+      return Math.min(
+        ...path.slice(1).map((b, i) => distPointToSegment(sx, sy, path[i].x, path[i].y, b.x, b.y))
+      );
+    };
+    // 導線と重なる所では、記号のある部品を選びやすくする
+    return (
+      world.circuitParts
+        .map((part) => ({ part, distance: distanceTo(part) + (part.kind === 'wire' ? 2 : 0) }))
+        .filter(({ distance }) => distance <= 12)
+        .sort((a, b) => a.distance - b.distance)[0]?.part ?? null
+    );
   };
 
   const hitTestGasBox = (sx: number, sy: number): { id: string; isPiston: boolean } | null => {
@@ -1021,6 +1080,64 @@ export function CanvasView({
     onWorldMutated();
   };
 
+  const addPart = (kind: PartKind, start: Vec2, end: Vec2) => {
+    const world = worldRef.current;
+    const isClick = Math.hypot(end.x - start.x, end.y - start.y) < GRID_STEP / 2;
+    const to = isClick ? { x: start.x + 4 * GRID_STEP, y: start.y } : end;
+    const spec: PartSpec =
+      kind === 'conductor'
+        ? { kind, conductor: conductorNear(start, to), resistance: 0.5, current: 0 }
+        : defaultSpec(kind);
+    const part: CircuitPart = {
+      id: newId('cp'),
+      label: nextPartLabel(world.circuitParts, kind),
+      x1: start.x,
+      y1: start.y,
+      x2: to.x,
+      y2: to.y,
+      ...spec,
+    };
+    world.circuitParts.push(part);
+    onSelect({ kind: 'circuit-part', id: part.id });
+    onWorldMutated();
+  };
+
+  /** 部品と平行な導体棒を、いちばん近い物体に付ける。近くになければ、質点を置いて付ける */
+  const conductorNear = (start: Vec2, end: Vec2): Conductor => {
+    const world = worldRef.current;
+    const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    const distanceTo = (p: Vec2) => Math.hypot(p.x - middle.x, p.y - middle.y);
+    const near = [...world.particles.filter((p) => !p.gasBoxId), ...world.bodies]
+      .filter((o) => distanceTo(o) < 1.5)
+      .sort((a, b) => distanceTo(a) - distanceTo(b))[0];
+    let targetId = near?.id;
+    if (!targetId) {
+      targetId = newId('p');
+      world.particles.push({
+        id: targetId,
+        label: nextParticleLabel(),
+        ...middle,
+        vx: 0,
+        vy: 0,
+        mass: 1,
+        isFixed: false,
+        color: OBJECT_COLORS[world.particles.length % OBJECT_COLORS.length],
+        radius: 8,
+        trail: [],
+      });
+    }
+    return {
+      targetId,
+      ...(near && 'shape' in near && { targetLocal: { x: 0, y: 0 } }),
+      // 正の電流が端 1 から端 2 へ流れる向きに棒を置く
+      angle: Math.atan2(end.y - start.y, end.x - start.x) - Math.PI / 2,
+      shape: { kind: 'bar', length: Number(length.toFixed(2)) },
+      ...(world.settings.magneticField === 0 &&
+        world.fieldRegions.length === 0 && { field: 1 }),
+    };
+  };
+
   const addFieldRegion = (from: Vec2, to: Vec2) => {
     let [width, height] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
     let [x, y] = [(from.x + to.x) / 2, (from.y + to.y) / 2];
@@ -1086,6 +1203,27 @@ export function CanvasView({
       startScreen: screen,
       startCam: { x: cameraRef.current.x, y: cameraRef.current.y },
     };
+  };
+
+  /**
+   * つかんだ所に応じて、動かす端を選ぶ。選んである部品の端の近くなら、その端だけ。
+   * それ以外は部品全体で、つながった部品の端も付いてくる。isWhole なら、つながった回路全体
+   */
+  const grabPartEnds = (part: CircuitPart, at: Vec2, isWhole: boolean): PartEnd[] => {
+    const { circuitParts } = worldRef.current;
+    const endsOf = (p: CircuitPart): PartEnd[] => [
+      { part: p, end: 1, x: p.x1, y: p.y1 },
+      { part: p, end: 2, x: p.x2, y: p.y2 },
+    ];
+    if (isWhole) return connectedParts(circuitParts, part).flatMap(endsOf);
+    const own = endsOf(part);
+    const isNear = (a: Vec2, b: Vec2, reach: number) => Math.hypot(a.x - b.x, a.y - b.y) < reach;
+    if (selection?.kind === 'circuit-part' && selection.id === part.id) {
+      const grabbed = own.find((end) => isNear(end, at, 12 / cameraRef.current.pixelsPerMeter));
+      if (grabbed) return [grabbed];
+    }
+    const others = circuitParts.filter((p) => p !== part).flatMap(endsOf);
+    return [...own, ...others.filter((end) => own.some((o) => isNear(o, end, 1e-3)))];
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1303,6 +1441,13 @@ export function CanvasView({
       return;
     }
 
+    if (activeTool.startsWith('part-')) {
+      const start = snapPartEnd(worldPos);
+      const kind = activeTool.slice('part-'.length) as PartKind;
+      partDrawingRef.current = { kind, start, end: start };
+      return;
+    }
+
     if (activeTool === 'circuit') {
       const hit = hitTestCircuit(screen.x, screen.y);
       if (!hit) {
@@ -1411,6 +1556,13 @@ export function CanvasView({
       if (hitCircuit) {
         world.circuits = world.circuits.filter((c) => c !== hitCircuit);
         if (selection?.kind === 'circuit' && selection.id === hitCircuit.id) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      const hitPart = hitTestPart(screen.x, screen.y);
+      if (hitPart) {
+        world.circuitParts = world.circuitParts.filter((p) => p !== hitPart);
+        if (selection?.kind === 'circuit-part' && selection.id === hitPart.id) onSelect(null);
         onWorldMutated();
         return;
       }
@@ -1524,6 +1676,17 @@ export function CanvasView({
       circuitDraggingRef.current = {
         id: hitCircuit.id,
         offset: { x: hitCircuit.x - worldPos.x, y: hitCircuit.y - worldPos.y },
+      };
+      return;
+    }
+
+    const hitPart = hitTestPart(screen.x, screen.y);
+    if (hitPart) {
+      onSelect({ kind: 'circuit-part', id: hitPart.id });
+      partDraggingRef.current = {
+        from: worldPos,
+        ends: grabPartEnds(hitPart, worldPos, e.shiftKey),
+        shift: { x: 0, y: 0 },
       };
       return;
     }
@@ -1663,6 +1826,27 @@ export function CanvasView({
         circuit.x = worldPos.x + circuitDrag.offset.x;
         circuit.y = worldPos.y + circuitDrag.offset.y;
       }
+      return;
+    }
+
+    if (partDrawingRef.current) {
+      partDrawingRef.current.end = snapPartEnd(worldPos);
+      return;
+    }
+
+    const partDrag = partDraggingRef.current;
+    if (partDrag) {
+      const shift = snapToGrid({ x: worldPos.x - partDrag.from.x, y: worldPos.y - partDrag.from.y });
+      const move = ({ part, end, x, y }: PartEnd, by: Vec2) => {
+        part[`x${end}`] = Number((x + by.x).toFixed(3));
+        part[`y${end}`] = Number((y + by.y).toFixed(3));
+      };
+      for (const end of partDrag.ends) move(end, shift);
+      // 両端が重なる部品ができるなら、動かさない
+      const isCollapsed = partDrag.ends.some(({ part: p }) => p.x1 === p.x2 && p.y1 === p.y2);
+      if (isCollapsed) for (const end of partDrag.ends) move(end, partDrag.shift);
+      else partDrag.shift = shift;
+      onWorldMutated();
       return;
     }
 
@@ -1877,6 +2061,12 @@ export function CanvasView({
     pistonDraggingRef.current = null;
     circuitDraggingRef.current = null;
     regionDraggingRef.current = null;
+    if (partDrawingRef.current) {
+      const { kind, start } = partDrawingRef.current;
+      partDrawingRef.current = null;
+      addPart(kind, start, snapPartEnd(worldPos));
+    }
+    partDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
       const { start } = wallDrawingRef.current;
