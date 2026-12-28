@@ -29,6 +29,7 @@ export function getEffectiveThrusterForce(th: Thruster, simTime: number): number
 
 const uniformGravity: ForceLaw = {
   id: 'uniform-gravity',
+  label: '重力',
   isActive: ({ world }) => world.settings.gravityEnabled,
   apply({ world }, out) {
     const g = world.settings.gravityY;
@@ -52,6 +53,7 @@ const uniformGravity: ForceLaw = {
 
 const linearDrag: ForceLaw = {
   id: 'linear-drag',
+  label: '空気抵抗（速度に比例）',
   isActive: ({ world }) => world.settings.airDrag > 0,
   apply({ world }, out) {
     const c = world.settings.airDrag;
@@ -76,6 +78,7 @@ const linearDrag: ForceLaw = {
 
 const quadraticDrag: ForceLaw = {
   id: 'quadratic-drag',
+  label: '空気抵抗（速度の2乗）',
   isActive: ({ world }) => world.settings.quadraticDrag > 0,
   apply({ world }, out) {
     const c = world.settings.quadraticDrag;
@@ -99,6 +102,7 @@ const quadraticDrag: ForceLaw = {
 
 const universalGravitation: ForceLaw = {
   id: 'universal-gravitation',
+  label: '万有引力',
   isActive: ({ world }) =>
     world.settings.universalGravitationEnabled && world.settings.G !== 0,
   apply({ world }, out) {
@@ -153,6 +157,7 @@ function anchorLatex(anchor: Anchor, quantity: 'position' | 'velocity'): string 
 
 const springs: ForceLaw = {
   id: 'spring',
+  label: 'ばね',
   isElastic: true,
   isActive: ({ world }) => world.springs.length > 0,
   apply({ world, entities }, out) {
@@ -229,6 +234,7 @@ function torsionGeometry(a: Particle, c: Particle, b: Particle) {
 
 const torsionSprings: ForceLaw = {
   id: 'torsion-spring',
+  label: 'ねじりばね',
   isElastic: true,
   isActive: ({ world }) => world.torsionSprings.length > 0,
   apply({ world, entities }, out) {
@@ -286,6 +292,7 @@ const torsionSprings: ForceLaw = {
 
 const hingeSprings: ForceLaw = {
   id: 'hinge-spring',
+  label: '回転軸のばね',
   isElastic: true,
   isActive: ({ world }) => world.hinges.some((h) => h.springEnabled),
   apply({ world, entities }, out) {
@@ -335,6 +342,7 @@ const hingeSprings: ForceLaw = {
 
 const thrusters: ForceLaw = {
   id: 'thruster',
+  label: 'スラスター',
   isActive: ({ world, time }) =>
     world.thrusters.some((th) => Math.abs(getEffectiveThrusterForce(th, time)) > 1e-4),
   apply({ world, entities, time }, out) {

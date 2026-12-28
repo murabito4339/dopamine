@@ -13,6 +13,7 @@ import {
 import { areDiscsTouching } from './joints';
 import { EntityIndex, type Anchor } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
+import { measureTotals } from './totals';
 import type { Particle, Vec2, WallCurve, WorldState } from './types';
 
 export interface EquationEntry {
@@ -134,29 +135,10 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
   const ctx: ForceContext = { world, entities: new EntityIndex(world), time: world.time };
   const activeLaws = FORCE_LAWS.filter((law) => law.isActive(ctx));
 
-  // 1. 運動エネルギー（並進・回転）
-  let kineticEnergy = 0;
-  let rotationalEnergy = 0;
-  for (const p of particles) {
-    if (!p.isFixed) kineticEnergy += 0.5 * p.mass * (p.vx * p.vx + p.vy * p.vy);
-  }
-  for (const b of bodies) {
-    if (b.motionType !== 'dynamic') continue;
-    const rotK = 0.5 * computeBodyInertia(b.shape, b.mass) * b.omega * b.omega;
-    kineticEnergy += 0.5 * b.mass * (b.vx * b.vx + b.vy * b.vy) + rotK;
-    rotationalEnergy += rotK;
-  }
+  // 1. 系全体のエネルギー
+  const totals = measureTotals(ctx);
 
-  // 2. 位置エネルギー（保存力の法則ごとの和）
-  let potentialEnergy = 0;
-  let elasticEnergy = 0;
-  for (const law of activeLaws) {
-    const v = law.potential?.(ctx) ?? 0;
-    potentialEnergy += v;
-    if (law.isElastic) elasticEnergy += v;
-  }
-
-  // 3. エネルギーが保存しない要因（力のほか、モーター・可動範囲の端・破断・運動壁・摩擦）
+  // 2. エネルギーが保存しない要因（力のほか、モーター・可動範囲の端・破断・運動壁・摩擦）
   const hasNonConservativeForces =
     hasNonConservativeForce(ctx) ||
     hinges.some((h) => h.motorEnabled || h.limitEnabled) ||
@@ -176,7 +158,7 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     return terms;
   };
 
-  // 4. 質点の方程式
+  // 3. 質点の方程式
   const particleEqs: EquationEntry[] = particles.map((p) => {
     const sub = p.label;
 
@@ -209,7 +191,7 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     };
   });
 
-  // 5. 剛体の方程式（並進 + 回転オイラー方程式）
+  // 4. 剛体の方程式（並進 + 回転オイラー方程式）
   const bodyEqs: EquationEntry[] = bodies.map((b) => {
     const sub = `B_{${b.label}}`;
 
@@ -262,11 +244,11 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
   });
 
   return {
-    kineticEnergy,
-    rotationalEnergy,
-    potentialEnergy,
-    elasticEnergy,
-    totalEnergy: kineticEnergy + potentialEnergy,
+    kineticEnergy: totals.kinetic,
+    rotationalEnergy: totals.rotational,
+    potentialEnergy: totals.potential,
+    elasticEnergy: totals.elastic,
+    totalEnergy: totals.energy,
     hasNonConservativeForces,
     equations: [...particleEqs, ...bodyEqs],
   };

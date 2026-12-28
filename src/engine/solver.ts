@@ -4,6 +4,7 @@ import { buildPointConstraints, solvePointConstraint } from './constraints';
 import { accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
 import { EntityIndex } from './links';
+import { CONTACT, JOINT, type ForceProbe } from './probe';
 import { computeBodyInertia } from './rigidBodyUtils';
 import type { Particle, TrailPoint, Vec2, WorldState } from './types';
 
@@ -173,8 +174,12 @@ function resolveRailConstraint(
   const vn = p.vx * nx + p.vy * ny;
 
   const maxFrictionImpulse = friction * Math.abs(vn);
+  // 端で外へ向かうときは、端が止める
+  const isStoppedByEnd =
+    (bestIdx === 0 && bestHit.t <= 0.0001 && vt < 0) ||
+    (bestIdx === lastSeg && bestHit.t >= 0.9999 && vt > 0);
   const newVt =
-    Math.abs(vt) <= maxFrictionImpulse
+    isStoppedByEnd || Math.abs(vt) <= maxFrictionImpulse
       ? 0
       : vt - Math.sign(vt) * maxFrictionImpulse;
 
@@ -206,7 +211,8 @@ function kickVelocity(
   target.vy = -vx * sin + vy * cos + dvy / 2;
 }
 
-export function stepPhysics(world: WorldState, rawDt: number): void {
+/** ワールドを 1 フレーム進める。probe を渡すと、力と保存量の変化を測る（動きは変わらない） */
+export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe): void {
   const dt = Math.min(Math.max(rawDt, 0), 1 / 30);
   if (dt <= 0) return;
 
@@ -231,6 +237,8 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
   const predParticles = new Float64Array(particles.length * 2);
   const predBodies = new Float64Array(bodies.length * 3);
 
+  probe?.begin({ world, entities, time: world.time }, constraints, dt, subDt);
+
   for (let step = 0; step < substeps; step++) {
     const simTime = world.time + step * subDt;
 
@@ -254,7 +262,10 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
     }
 
     // 2. すべての力を合計 (forces/ の FORCE_LAWS)
-    accumulateForces({ world, entities, time: simTime }, forces);
+    const ctx = { world, entities, time: simTime };
+    accumulateForces(ctx, forces);
+    probe?.beginSubstep();
+    probe?.measureLaws(ctx);
 
     // 3. Symplectic Euler: 速度を更新してから位置を更新
     for (let i = 0; i < particles.length; i++) {
@@ -296,6 +307,8 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
       predBodies[i * 3 + 2] = b.angle;
     }
 
+    probe?.captureKick();
+
     // 4. 棒・紐・滑車・スライダーの拘束 (constraints.ts)
     if (constraints.length > 0) {
       for (let iter = 0; iter < CONSTRAINT_ITERATIONS; iter++) {
@@ -315,13 +328,16 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
         b.vy += (b.y - predBodies[i * 3 + 1]) / subDt;
         b.omega += (b.angle - predBodies[i * 3 + 2]) / subDt;
       }
+      probe?.captureConstraints();
     }
 
     // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
     resolveAllCollisions(world);
+    probe?.captureVelocityChange(CONTACT);
 
     // 6. 回転ジョイント・スライダー・歯車 (joints.ts)
     joints.solve(subDt);
+    probe?.captureVelocityChange(JOINT);
 
     // 7. 質点と壁・有名曲線台（片面接触）、レール拘束（両側ビーズ拘束）
     if (walls.length > 0 || curves.length > 0) {
@@ -376,10 +392,15 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
           }
         }
       }
+      probe?.captureVelocityChange(CONTACT);
     }
+    probe?.endSubstep();
   }
 
+  const endCtx = { world, entities, time: world.time + dt };
+  probe?.endMotion(endCtx);
   breakOverloadedLinks(world, entities, constraints, joints, dt, subDt);
+  probe?.end(endCtx);
 
   world.time += dt;
   const isRotating = settings.frame.kind === 'rotating';

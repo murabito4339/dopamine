@@ -17,7 +17,7 @@ import {
 } from '../engine/links';
 import { INKS, OBJECT_COLORS } from '../engine/palette';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
-import { stepPhysics } from '../engine/solver';
+import type { RunRecorder } from '../engine/recorder';
 import type {
   BodyShape,
   CurveMode,
@@ -43,6 +43,7 @@ import {
   worldToScreen,
   type Camera,
 } from '../renderer/drawWorld';
+import { ForceScale } from '../renderer/forceArrows';
 import type { ToolType } from './tools';
 import { Segmented } from './ui';
 
@@ -61,6 +62,8 @@ export type Selection =
 
 interface CanvasViewProps {
   worldRef: MutableRefObject<WorldState>;
+  /** 再生中は、ワールドをこれで進める */
+  recorder: RunRecorder;
   cameraRef: MutableRefObject<Camera>;
   isPlaying: boolean;
   activeTool: ToolType;
@@ -70,6 +73,7 @@ interface CanvasViewProps {
     showGrid: boolean;
     showTrails: boolean;
     showVectors: boolean;
+    showForces: boolean;
     showLabels: boolean;
     showFields: boolean;
   };
@@ -146,6 +150,7 @@ function isBodyTool(
 
 export function CanvasView({
   worldRef,
+  recorder,
   cameraRef,
   isPlaying,
   activeTool,
@@ -319,6 +324,8 @@ export function CanvasView({
 
     let rafId = 0;
     let lastTime = performance.now();
+    const forceScale = new ForceScale();
+    let scaledWorld: WorldState | null = null;
 
     const loop = (now: number) => {
       const dt = (now - lastTime) / 1000;
@@ -335,7 +342,7 @@ export function CanvasView({
       } = latestRef.current;
 
       if (playing) {
-        stepPhysics(world, dt);
+        recorder.step(world, dt);
 
         const dragP = draggingParticleRef.current;
         if (dragP) {
@@ -422,10 +429,18 @@ export function CanvasView({
           );
         }
 
+        if (scaledWorld !== world) {
+          scaledWorld = world;
+          forceScale.reset();
+        }
+        const forces = flags.showForces ? recorder.getForces() : [];
+
         ctx.save();
         ctx.scale(dpr, dpr);
         drawWorld(ctx, world, cameraRef.current, width, height, {
           ...flags,
+          forces,
+          pixelsPerNewton: forceScale.update(forces, sel?.id ?? null),
           selectedParticleId: sel?.kind === 'particle' ? sel.id : null,
           selectedBodyId: sel?.kind === 'body' ? sel.id : null,
           selectedWallId: sel?.kind === 'wall' ? sel.id : null,
@@ -457,7 +472,7 @@ export function CanvasView({
       cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [worldRef, cameraRef]);
+  }, [worldRef, cameraRef, recorder]);
 
   const getLocalScreen = (e: React.PointerEvent<HTMLCanvasElement>): Vec2 => {
     const rect = e.currentTarget.getBoundingClientRect();

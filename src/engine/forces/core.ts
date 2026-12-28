@@ -19,6 +19,8 @@ export interface EquationTerms {
 
 export interface ForceLaw {
   id: string;
+  /** 力の一覧や凡例に出す名前 */
+  label: string;
   /** 今のワールドでこの力が働いているか */
   isActive(ctx: ForceContext): boolean;
   /** 力とトルク（速度に垂直な力は addGyration）を out に足し込む */

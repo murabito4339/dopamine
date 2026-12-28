@@ -2,7 +2,13 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'r
 import type { PresetMeta } from '../engine/presets';
 import { PresetIndex } from './PresetIndex';
 
-export type RenderFlagKey = 'showGrid' | 'showTrails' | 'showVectors' | 'showLabels' | 'showFields';
+export type RenderFlagKey =
+  | 'showGrid'
+  | 'showTrails'
+  | 'showVectors'
+  | 'showForces'
+  | 'showLabels'
+  | 'showFields';
 
 interface ToolBarProps {
   onClearTrails: () => void;
@@ -21,6 +27,7 @@ const VIEW_OPTIONS: { key: RenderFlagKey; label: string }[] = [
   { key: 'showGrid', label: '方眼と目盛り' },
   { key: 'showTrails', label: '軌跡' },
   { key: 'showVectors', label: '速度ベクトル' },
+  { key: 'showForces', label: '力の矢印' },
   { key: 'showLabels', label: 'ラベル' },
   { key: 'showFields', label: '電場・磁場・座標系' },
 ];

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnalysisPanel } from './components/AnalysisPanel';
 import { CanvasView, type Selection } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
 import { MathPanel, type EnergyPoint } from './components/MathPanel';
@@ -11,7 +12,7 @@ import { createFieldSettings } from './engine/fieldSettings';
 import { removeEntity } from './engine/links';
 import { convertLegacyColors } from './engine/palette';
 import { createPresetWorld, PRESETS } from './engine/presets';
-import { stepPhysics } from './engine/solver';
+import { RunRecorder } from './engine/recorder';
 import type { FieldSettings, FrameKind, WorldState } from './engine/types';
 import type { Camera } from './renderer/drawWorld';
 
@@ -38,17 +39,19 @@ export default function App() {
   /** 読み込んだファイル。プリセットを表示しているときは null */
   const [importedFile, setImportedFile] = useState<{ name: string; json: string } | null>(null);
   const worldRef = useRef<WorldState>(createPresetWorld(INITIAL_PRESET_ID));
+  const [recorder] = useState(() => new RunRecorder(worldRef.current));
   const cameraRef = useRef<Camera>({ x: 0, y: 0.3, pixelsPerMeter: 130 });
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [activeTool, setActiveTool] = useState<ToolType>('select');
   const [selection, setSelection] = useState<Selection>(null);
-  const [rightTab, setRightTab] = useState<'math' | 'inspector'>('math');
+  const [rightTab, setRightTab] = useState<'math' | 'analysis' | 'inspector'>('math');
 
   const [renderFlags, setRenderFlags] = useState({
     showGrid: true,
     showTrails: true,
     showVectors: false,
+    showForces: false,
     showLabels: true,
     showFields: true,
   });
@@ -83,9 +86,13 @@ export default function App() {
     }
   }, []);
 
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
   const handleWorldMutated = useCallback(() => {
+    // 再生中の変更は、次のフレームで記録係が見つける
+    if (!isPlayingRef.current) recorder.noteEdit(worldRef.current);
     syncAnalysis(false);
-  }, [syncAnalysis]);
+  }, [recorder, syncAnalysis]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -115,6 +122,7 @@ export default function App() {
     setImportedFile(null);
     worldRef.current = createPresetWorld(id);
     cameraRef.current = { ...(PRESETS.find((p) => p.id === id)?.camera ?? DEFAULT_CAMERA) };
+    recorder.reset(worldRef.current);
     setSelection(null);
     setEnergyHistory([]);
     syncAnalysis(false);
@@ -124,6 +132,7 @@ export default function App() {
     worldRef.current = importedFile
       ? (JSON.parse(importedFile.json) as WorldState)
       : createPresetWorld(currentPresetId);
+    recorder.reset(worldRef.current);
     setEnergyHistory([]);
     syncAnalysis(false);
   };
@@ -138,7 +147,7 @@ export default function App() {
   };
 
   const handleStepFrame = () => {
-    stepPhysics(worldRef.current, 1 / 60);
+    recorder.step(worldRef.current, 1 / 60);
     syncAnalysis(true);
   };
 
@@ -168,7 +177,7 @@ export default function App() {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
     }
     setSelection(null);
-    syncAnalysis(false);
+    handleWorldMutated();
   };
 
   const handleChangeFrame = (kind: FrameKind) => {
@@ -177,7 +186,7 @@ export default function App() {
     handleClearTrails();
     setSelection(null);
     setRightTab('inspector');
-    syncAnalysis(false);
+    handleWorldMutated();
   };
 
   const handleExportJson = () => {
@@ -234,6 +243,7 @@ export default function App() {
           // sliders が無いのは、暗い背景の配色だったころのファイル
           if (!parsed.sliders) convertLegacyColors(world);
           worldRef.current = world;
+          recorder.reset(world);
           setImportedFile({
             name: file.name.replace(/\.json$/i, ''),
             json: JSON.stringify(world),
@@ -285,6 +295,7 @@ export default function App() {
           <div className="min-h-0 flex-1">
             <CanvasView
               worldRef={worldRef}
+              recorder={recorder}
               cameraRef={cameraRef}
               isPlaying={isPlaying}
               activeTool={activeTool}
@@ -293,7 +304,10 @@ export default function App() {
                 setSelection(sel);
                 // スライダーと歯車は、置いた直後に範囲や種類を決められるようにする
                 const wasJustMade = sel?.kind === 'slider' || sel?.kind === 'gear';
-                if (sel && (activeTool === 'select' || wasJustMade)) {
+                // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
+                const staysInAnalysis =
+                  rightTab === 'analysis' && (sel?.kind === 'particle' || sel?.kind === 'body');
+                if (sel && !staysInAnalysis && (activeTool === 'select' || wasJustMade)) {
                   setRightTab('inspector');
                 }
               }}
@@ -323,6 +337,7 @@ export default function App() {
             {(
               [
                 ['math', '式とエネルギー'],
+                ['analysis', '解析'],
                 ['inspector', '設定'],
               ] as const
             ).map(([tab, label]) => (
@@ -345,10 +360,23 @@ export default function App() {
 
           {/* 選択が変わったら作り直して、設定の先頭から見せる */}
           <div
-            key={rightTab === 'inspector' ? (selection?.id ?? 'none') : 'math'}
+            key={rightTab === 'inspector' ? (selection?.id ?? 'none') : rightTab}
             className="min-h-0 flex-1 overflow-y-auto"
           >
-            {rightTab === 'math' ? (
+            {rightTab === 'analysis' ? (
+              <AnalysisPanel
+                world={worldRef.current}
+                recorder={recorder}
+                selectedId={selectedEntryId}
+                onSelect={(kind, id) => setSelection({ kind, id })}
+                showForces={renderFlags.showForces}
+                onToggleForces={() => handleToggleOption('showForces')}
+                onRebase={() => {
+                  recorder.rebase(worldRef.current);
+                  syncAnalysis(false);
+                }}
+              />
+            ) : rightTab === 'math' ? (
               <MathPanel
                 analysis={analysis}
                 energyHistory={energyHistory}

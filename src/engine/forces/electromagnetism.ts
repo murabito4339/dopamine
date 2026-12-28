@@ -52,6 +52,7 @@ const hasCharge = (world: WorldState) =>
 
 const electricField: ForceLaw = {
   id: 'electric-field',
+  label: '電場',
   isActive: ({ world }) =>
     (world.settings.electricFieldX !== 0 || world.settings.electricFieldY !== 0) &&
     hasCharge(world),
@@ -77,6 +78,7 @@ const electricField: ForceLaw = {
 
 const magneticField: ForceLaw = {
   id: 'magnetic-field',
+  label: '磁場',
   isWorkless: true,
   isActive: ({ world }) => world.settings.magneticField !== 0 && hasCharge(world),
   apply({ world }, out) {
@@ -98,6 +100,7 @@ const magneticField: ForceLaw = {
 
 const coulomb: ForceLaw = {
   id: 'coulomb',
+  label: 'クーロン力',
   isActive: ({ world }) =>
     world.settings.coulombEnabled && world.settings.coulombK !== 0 && hasCharge(world),
   apply({ world }, out) {

@@ -20,6 +20,10 @@ export interface PointConstraint {
   grad: Float64Array;
   /** 力がかかりすぎると壊れる接続。破断の判定に使う */
   link?: Breakable;
+  /** 棒・紐・滑車か、スライダーの溝か */
+  source: 'link' | 'slider';
+  /** 接続点ごとに加えた補正 (x, y, 回転) の合計。力を測る probe.ts が読んで 0 に戻す */
+  impulse: Float64Array;
   /** このフレームで加えた補正量 λ の合計（拘束力の大きさを求めるために使う） */
   lambdaSum: number;
   /** 接続点ごとの質量の逆数と慣性モーメントの逆数（動かない要素は 0） */
@@ -36,10 +40,13 @@ function createConstraint(
   anchors: Anchor[],
   unilateral: boolean,
   evaluate: PointConstraint['evaluate'],
+  source: PointConstraint['source'],
   link?: Breakable
 ): PointConstraint {
   return {
     link,
+    source,
+    impulse: new Float64Array(anchors.length * 3),
     lambdaSum: 0,
     anchors,
     unilateral,
@@ -131,29 +138,29 @@ export function buildPointConstraints(
   for (const rod of world.rods) {
     const a = entities.anchor(rod.aId, rod.aLocal);
     const b = entities.anchor(rod.bId, rod.bLocal);
-    if (a && b) out.push(createConstraint([a, b], false, distanceMinus(rod.length), rod));
+    if (a && b) out.push(createConstraint([a, b], false, distanceMinus(rod.length), 'link', rod));
   }
   for (const rope of world.ropes) {
     const a = entities.anchor(rope.aId, rope.aLocal);
     const b = entities.anchor(rope.bId, rope.bLocal);
-    if (a && b) out.push(createConstraint([a, b], true, distanceMinus(rope.length), rope));
+    if (a && b) out.push(createConstraint([a, b], true, distanceMinus(rope.length), 'link', rope));
   }
   for (const pl of world.pulleys) {
     const a = entities.anchor(pl.aId, pl.aLocal);
     const b = entities.anchor(pl.bId, pl.bLocal);
     const p = entities.anchor(pl.pulleyId, pl.pulleyLocal);
     if (a && b && p) {
-      out.push(createConstraint([a, b, p], true, pulleyLengthMinus(pl.length)));
+      out.push(createConstraint([a, b, p], true, pulleyLengthMinus(pl.length), 'link'));
     }
   }
 
   for (const slider of world.sliders) {
     const a = entities.anchor(slider.targetId, slider.targetLocal);
     if (!a) continue;
-    out.push(createConstraint([a], false, lineOffset(slider)));
+    out.push(createConstraint([a], false, lineOffset(slider), 'slider'));
     if (slider.limitEnabled) {
-      out.push(createConstraint([a], true, lineOvershoot(slider, 1)));
-      out.push(createConstraint([a], true, lineOvershoot(slider, -1)));
+      out.push(createConstraint([a], true, lineOvershoot(slider, 1), 'slider'));
+      out.push(createConstraint([a], true, lineOvershoot(slider, -1), 'slider'));
     }
   }
 
@@ -196,6 +203,9 @@ export function solvePointConstraint(c: PointConstraint): void {
     const py = lambda * grad[i * 2 + 1];
     target.x += px * invMass[i];
     target.y += py * invMass[i];
+    c.impulse[i * 3] += px;
+    c.impulse[i * 3 + 1] += py;
+    c.impulse[i * 3 + 2] += rx * py - ry * px;
     if (invInertia[i] > 0) {
       (target as RigidBody).angle += (rx * py - ry * px) * invInertia[i];
     }

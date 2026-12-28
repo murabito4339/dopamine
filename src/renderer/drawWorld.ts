@@ -13,6 +13,8 @@ import type {
   Vec2,
   WorldState,
 } from '../engine/types';
+import type { ForceReading } from '../engine/probe';
+import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
 import {
   getGearOutline,
@@ -43,6 +45,9 @@ export interface RenderOptions {
   showVectors: boolean;
   showLabels: boolean;
   showFields: boolean;
+  /** 描く力。力を表示しないときは空 */
+  forces: readonly ForceReading[];
+  pixelsPerNewton: number;
   selectedParticleId: string | null;
   selectedBodyId: string | null;
   selectedWallId: string | null;
@@ -1024,7 +1029,13 @@ export function drawWorld(
     }
   }
 
-  // 14. プレビュー線・有名曲線ゴーストプレビュー
+  // 14. 力の矢印
+  if (options.forces.length > 0) {
+    const selectedId = options.selectedParticleId ?? options.selectedBodyId;
+    drawForces(ctx, world, options.forces, selectedId, options.pixelsPerNewton, cam, width, height);
+  }
+
+  // 15. プレビュー線・有名曲線ゴーストプレビュー
   if (options.previewType) {
     ctx.save();
     ctx.setLineDash([6, 4]);

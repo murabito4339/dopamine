@@ -10,6 +10,7 @@ import { targetSubscript, type ForceLaw } from './core';
 
 const rotatingFrame: ForceLaw = {
   id: 'rotating-frame',
+  label: '遠心力・コリオリ力',
   isActive: ({ world }) =>
     world.settings.frame.kind === 'rotating' && world.settings.frame.omega !== 0,
   apply({ world }, out) {
@@ -48,6 +49,7 @@ const rotatingFrame: ForceLaw = {
 
 const acceleratingFrame: ForceLaw = {
   id: 'accelerating-frame',
+  label: '慣性力',
   isActive: ({ world }) => {
     const { kind, accelX, accelY } = world.settings.frame;
     return kind === 'accelerating' && (accelX !== 0 || accelY !== 0);
