@@ -1,3 +1,4 @@
+import { collideBodyWithPolyline } from './polylineCollision';
 import { computeBodyInertia, getLocalVertices, getWorldVertices } from './rigidBodyUtils';
 import type { Particle, RigidBody, Vec2, WorldState } from './types';
 
@@ -104,6 +105,20 @@ function makeRigidBodyActor(b: RigidBody): Actor {
   };
   return actor;
 }
+
+/** 動かない相手（壁・曲線台）。どんな力積を受けても変化しない */
+const STATIC_ACTOR: Actor = {
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  omega: 0,
+  invMass: 0,
+  invInertia: 0,
+  applyImpulse() {},
+  shiftPosition() {},
+  syncBack() {},
+};
 
 export function getParticlePhysicalRadius(p: Particle): number {
   return Math.max(0.03, p.radius * PARTICLE_METERS_PER_PX);
@@ -528,11 +543,46 @@ function solveManifolds(manifolds: Manifold[]): void {
   }
 }
 
+/** 剛体と、直線壁または曲線台との接触 */
+function detectBodyVsSurface(
+  actor: Actor,
+  body: RigidBody,
+  points: Vec2[],
+  surface: { restitution: number; friction: number }
+): Manifold[] {
+  const manifolds: Manifold[] = [];
+  for (const c of collideBodyWithPolyline(body, points)) {
+    const contact: ContactPoint = {
+      x: c.x,
+      y: c.y,
+      penetration: c.penetration,
+      normalImpulse: 0,
+      tangentImpulse: 0,
+    };
+    const sameFace = manifolds.find((m) => m.normalX * c.nx + m.normalY * c.ny > 0.99999);
+    if (sameFace) {
+      sameFace.contacts.push(contact);
+      continue;
+    }
+    manifolds.push({
+      a: STATIC_ACTOR,
+      b: actor,
+      normalX: c.nx,
+      normalY: c.ny,
+      restitution: Math.max(body.restitution, surface.restitution),
+      friction: Math.sqrt(body.friction * surface.friction),
+      contacts: [contact],
+    });
+  }
+  return manifolds;
+}
+
 /**
- * ワールド内の質点・剛体間のすべての衝突を検出して解決する
+ * ワールド内の質点・剛体間の衝突と、剛体と壁・曲線台の衝突を検出して解決する。
+ * （質点と壁・曲線台の衝突は solver.ts で個別に処理する）
  */
 export function resolveAllCollisions(world: WorldState): void {
-  const { particles, bodies, settings } = world;
+  const { particles, bodies, walls, curves, settings } = world;
   const particleActors = particles.map(makeParticleActor);
   const bodyActors = bodies.map(makeRigidBodyActor);
   const manifolds: Manifold[] = [];
@@ -632,6 +682,22 @@ export function resolveAllCollisions(world: WorldState): void {
       }
 
       if (m) manifolds.push(m);
+    }
+  }
+
+  // 4. 剛体 vs 直線壁・曲線台（レールは質点専用）
+  for (let i = 0; i < bodies.length; i++) {
+    if (bodyActors[i].invMass === 0) continue;
+    for (const w of walls) {
+      const line = [
+        { x: w.x1, y: w.y1 },
+        { x: w.x2, y: w.y2 },
+      ];
+      manifolds.push(...detectBodyVsSurface(bodyActors[i], bodies[i], line, w));
+    }
+    for (const c of curves) {
+      if (c.mode === 'rail') continue;
+      manifolds.push(...detectBodyVsSurface(bodyActors[i], bodies[i], c.points, c));
     }
   }
 

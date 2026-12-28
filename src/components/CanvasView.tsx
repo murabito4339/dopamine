@@ -6,12 +6,20 @@ import {
   generateCurvePoints,
   type FamousCurveKind,
 } from '../engine/curveUtils';
+import {
+  EntityIndex,
+  refitLinkLengths,
+  removeEntity,
+  worldToLocal,
+  type LinkEnd,
+} from '../engine/links';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
 import { stepPhysics } from '../engine/solver';
 import type {
   BodyShape,
   CurveMode,
   HingeJoint,
+  LinkEnds,
   Particle,
   Pulley,
   RigidBody,
@@ -55,6 +63,9 @@ interface CanvasViewProps {
   };
   onWorldMutated: () => void;
 }
+
+/** 剛体の重心に接続点を吸着させる距離 (px) */
+const CENTER_SNAP_PX = 10;
 
 const PALETTE = ['#38bdf8', '#f472b6', '#34d399', '#fbbf24', '#a78bfa', '#fb7185'];
 
@@ -138,14 +149,14 @@ export function CanvasView({
 
   const panningRef = useRef<{ startScreen: Vec2; startCam: Vec2 } | null>(null);
   const connectingRef = useRef<{
-    startId: string;
+    start: LinkEnd;
     type: 'spring' | 'rod' | 'rope';
     currentWorld: Vec2;
   } | null>(null);
 
   const chainStepRef = useRef<{
     type: 'pulley' | 'torsion';
-    ids: string[];
+    ends: LinkEnd[];
     currentWorld: Vec2;
   } | null>(null);
 
@@ -323,15 +334,17 @@ export function CanvasView({
         let previewChainPoints: Vec2[] = [];
 
         if (connectingRef.current) {
+          const { start } = connectingRef.current;
           previewType = connectingRef.current.type;
+          previewStartWorld = new EntityIndex(world).anchor(start.id, start.local);
           previewEndWorld = connectingRef.current.currentWorld;
         } else if (chainStepRef.current) {
           previewType = chainStepRef.current.type;
           previewEndWorld = chainStepRef.current.currentWorld;
-          previewChainPoints = chainStepRef.current.ids
-            .map((id) => world.particles.find((p) => p.id === id))
-            .filter((p): p is Particle => p !== undefined)
-            .map((p) => ({ x: p.x, y: p.y }));
+          const entities = new EntityIndex(world);
+          previewChainPoints = chainStepRef.current.ends
+            .map((end) => entities.anchor(end.id, end.local))
+            .filter((a) => a !== null);
         } else if (hingeConnectingRef.current) {
           previewType = 'hinge';
           previewStartWorld = hingeConnectingRef.current.startWorld;
@@ -365,7 +378,7 @@ export function CanvasView({
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
-          connectStartId: connectingRef.current?.startId ?? null,
+          connectStartId: connectingRef.current?.start.id ?? null,
           previewStartWorld,
           previewEndWorld,
           previewCurvePoints,
@@ -434,6 +447,23 @@ export function CanvasView({
     return null;
   };
 
+  /** クリック位置にある質点、または剛体上の点を接続の端点として返す */
+  const pickLinkEnd = (
+    hitP: Particle | null,
+    hitB: RigidBody | null,
+    worldPos: Vec2
+  ): LinkEnd | null => {
+    if (hitP) return { id: hitP.id };
+    if (!hitB) return null;
+    // 重心の近くは重心に吸着させる（回転させずに引きたいときのため）
+    const distPx =
+      Math.hypot(worldPos.x - hitB.x, worldPos.y - hitB.y) * cameraRef.current.pixelsPerMeter;
+    return {
+      id: hitB.id,
+      local: distPx <= CENTER_SNAP_PX ? { x: 0, y: 0 } : worldToLocal(hitB, worldPos),
+    };
+  };
+
   const hitTestHingeId = (sx: number, sy: number): string | null => {
     const { width, height } = sizeRef.current;
     const cam = cameraRef.current;
@@ -483,12 +513,12 @@ export function CanvasView({
     const { width, height } = sizeRef.current;
     const cam = cameraRef.current;
     const world = worldRef.current;
-    const pMap = new Map(world.particles.map((p) => [p.id, p]));
+    const entities = new EntityIndex(world);
     for (let i = world.pulleys.length - 1; i >= 0; i--) {
       const pl = world.pulleys[i];
-      const p = pMap.get(pl.pulleyId);
-      const a = pMap.get(pl.aId);
-      const b = pMap.get(pl.bId);
+      const p = entities.anchor(pl.pulleyId, pl.pulleyLocal);
+      const a = entities.anchor(pl.aId, pl.aLocal);
+      const b = entities.anchor(pl.bId, pl.bLocal);
       if (!p || !a || !b) continue;
       const sp = worldToScreen(p.x, p.y, cam, width, height);
       const sa = worldToScreen(a.x, a.y, cam, width, height);
@@ -555,28 +585,28 @@ export function CanvasView({
     const { width, height } = sizeRef.current;
     const cam = cameraRef.current;
     const world = worldRef.current;
-    const pMap = new Map(world.particles.map((p) => [p.id, p]));
+    const entities = new EntityIndex(world);
 
-    const checkPair = (aId: string, bId: string): boolean => {
-      const a = pMap.get(aId);
-      const b = pMap.get(bId);
+    const checkPair = (link: LinkEnds): boolean => {
+      const a = entities.anchor(link.aId, link.aLocal);
+      const b = entities.anchor(link.bId, link.bLocal);
       if (!a || !b) return false;
       const s1 = worldToScreen(a.x, a.y, cam, width, height);
       const s2 = worldToScreen(b.x, b.y, cam, width, height);
       return distPointToSegment(sx, sy, s1.x, s1.y, s2.x, s2.y) <= 10;
     };
 
-    const springIdx = world.springs.findIndex((s) => checkPair(s.aId, s.bId));
+    const springIdx = world.springs.findIndex(checkPair);
     if (springIdx !== -1) {
       world.springs.splice(springIdx, 1);
       return true;
     }
-    const rodIdx = world.rods.findIndex((r) => checkPair(r.aId, r.bId));
+    const rodIdx = world.rods.findIndex(checkPair);
     if (rodIdx !== -1) {
       world.rods.splice(rodIdx, 1);
       return true;
     }
-    const ropeIdx = world.ropes.findIndex((rp) => checkPair(rp.aId, rp.bId));
+    const ropeIdx = world.ropes.findIndex(checkPair);
     if (ropeIdx !== -1) {
       world.ropes.splice(ropeIdx, 1);
       return true;
@@ -711,33 +741,37 @@ export function CanvasView({
     }
 
     if (activeTool === 'pulley' || activeTool === 'torsion') {
-      if (!hitP) {
+      // 滑車は剛体にも付けられる。ねじりばねは質点専用（剛体には回転軸のばねがある）
+      const end = pickLinkEnd(hitP, activeTool === 'pulley' ? hitB : null, worldPos);
+      if (!end) {
         chainStepRef.current = null;
         setChainCount(0);
         return;
       }
       const cur = chainStepRef.current;
       if (!cur || cur.type !== activeTool) {
-        chainStepRef.current = { type: activeTool, ids: [hitP.id], currentWorld: worldPos };
+        chainStepRef.current = { type: activeTool, ends: [end], currentWorld: worldPos };
         setChainCount(1);
         return;
       }
-      if (cur.ids.includes(hitP.id)) return;
+      // 同じ質点は選べない。剛体は 1 つの物体の両端を吊るせるよう、別の点なら許す
+      if (!end.local && cur.ends.some((e) => !e.local && e.id === end.id)) return;
 
-      const nextIds = [...cur.ids, hitP.id];
-      if (nextIds.length < 3) {
-        cur.ids = nextIds;
+      const ends = [...cur.ends, end];
+      if (ends.length < 3) {
+        cur.ends = ends;
         cur.currentWorld = worldPos;
-        setChainCount(nextIds.length);
+        setChainCount(ends.length);
         return;
       }
 
-      const [id1, id2, id3] = nextIds;
-      const p1 = world.particles.find((pt) => pt.id === id1);
-      const p2 = world.particles.find((pt) => pt.id === id2);
-      const p3 = world.particles.find((pt) => pt.id === id3);
       chainStepRef.current = null;
       setChainCount(0);
+      const [end1, end2, end3] = ends;
+      const entities = new EntityIndex(world);
+      const p1 = entities.anchor(end1.id, end1.local);
+      const p2 = entities.anchor(end2.id, end2.local);
+      const p3 = entities.anchor(end3.id, end3.local);
 
       if (p1 && p2 && p3) {
         const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -748,9 +782,12 @@ export function CanvasView({
           );
           const newPl: Pulley = {
             id: `pl_${uid}`,
-            aId: p1.id,
-            pulleyId: p2.id,
-            bId: p3.id,
+            aId: end1.id,
+            aLocal: end1.local,
+            pulleyId: end2.id,
+            pulleyLocal: end2.local,
+            bId: end3.id,
+            bLocal: end3.local,
             length: totalLen,
           };
           world.pulleys.push(newPl);
@@ -760,15 +797,14 @@ export function CanvasView({
           const uy = p1.y - p2.y;
           const vx = p3.x - p2.x;
           const vy = p3.y - p2.y;
-          const restAngle = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
           const newTs: TorsionSpring = {
             id: `ts_${uid}`,
-            aId: p1.id,
-            centerId: p2.id,
-            bId: p3.id,
+            aId: end1.id,
+            centerId: end2.id,
+            bId: end3.id,
             k: 8,
             damping: 0.2,
-            restAngle,
+            restAngle: Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy),
           };
           world.torsionSprings.push(newTs);
           onSelect({ kind: 'torsion', id: newTs.id });
@@ -838,31 +874,13 @@ export function CanvasView({
         return;
       }
       if (hitP) {
-        world.particles = world.particles.filter((p) => p.id !== hitP.id);
-        world.springs = world.springs.filter((s) => s.aId !== hitP.id && s.bId !== hitP.id);
-        world.rods = world.rods.filter((r) => r.aId !== hitP.id && r.bId !== hitP.id);
-        world.ropes = world.ropes.filter((rp) => rp.aId !== hitP.id && rp.bId !== hitP.id);
-        world.pulleys = world.pulleys.filter(
-          (pl) => pl.aId !== hitP.id && pl.bId !== hitP.id && pl.pulleyId !== hitP.id
-        );
-        world.torsionSprings = world.torsionSprings.filter(
-          (ts) => ts.aId !== hitP.id && ts.bId !== hitP.id && ts.centerId !== hitP.id
-        );
-        world.thrusters = world.thrusters.filter(
-          (th) => !(th.targetKind === 'particle' && th.targetId === hitP.id)
-        );
+        removeEntity(world, 'particle', hitP.id);
         if (selection?.kind === 'particle' && selection.id === hitP.id) onSelect(null);
         onWorldMutated();
         return;
       }
       if (hitB) {
-        world.bodies = world.bodies.filter((b) => b.id !== hitB.id);
-        world.hinges = world.hinges.filter(
-          (h) => h.bodyAId !== hitB.id && h.bodyBId !== hitB.id
-        );
-        world.thrusters = world.thrusters.filter(
-          (th) => !(th.targetKind === 'body' && th.targetId === hitB.id)
-        );
+        removeEntity(world, 'body', hitB.id);
         if (selection?.kind === 'body' && selection.id === hitB.id) onSelect(null);
         onWorldMutated();
         return;
@@ -888,13 +906,10 @@ export function CanvasView({
     }
 
     if (activeTool === 'spring' || activeTool === 'rod' || activeTool === 'rope') {
-      if (hitP) {
-        connectingRef.current = {
-          startId: hitP.id,
-          type: activeTool,
-          currentWorld: worldPos,
-        };
-        onSelect({ kind: 'particle', id: hitP.id });
+      const start = pickLinkEnd(hitP, hitB, worldPos);
+      if (start) {
+        connectingRef.current = { start, type: activeTool, currentWorld: worldPos };
+        onSelect({ kind: start.local ? 'body' : 'particle', id: start.id });
       }
       return;
     }
@@ -1040,24 +1055,7 @@ export function CanvasView({
 
       if (!isPlaying) {
         p.trail = [];
-        const pMap = new Map(world.particles.map((pt) => [pt.id, pt]));
-        for (const r of world.rods) {
-          if (r.aId === p.id || r.bId === p.id) {
-            const a = pMap.get(r.aId);
-            const b = pMap.get(r.bId);
-            if (a && b) r.length = Math.max(0.05, Math.hypot(b.x - a.x, b.y - a.y));
-          }
-        }
-        for (const rp of world.ropes) {
-          if (rp.aId === p.id || rp.bId === p.id) {
-            const a = pMap.get(rp.aId);
-            const b = pMap.get(rp.bId);
-            if (a && b) {
-              const dist = Math.hypot(b.x - a.x, b.y - a.y);
-              if (dist > rp.length) rp.length = dist;
-            }
-          }
-        }
+        refitLinkLengths(world, 'particle', p.id);
         onWorldMutated();
       }
       return;
@@ -1076,6 +1074,7 @@ export function CanvasView({
         b.angle += normalizedDelta;
         dragB.prevPointerAngle = curAngle;
         b.trail = [];
+        refitLinkLengths(world, 'body', b.id);
         onWorldMutated();
       } else {
         dragB.vx = (worldPos.x - dragB.lastWorld.x) * 45;
@@ -1087,6 +1086,7 @@ export function CanvasView({
 
         if (!isPlaying) {
           b.trail = [];
+          refitLinkLengths(world, 'body', b.id);
           onWorldMutated();
         }
       }
@@ -1101,31 +1101,31 @@ export function CanvasView({
 
     if (connectingRef.current) {
       const hitP = hitTestParticle(screen.x, screen.y);
-      const { startId, type } = connectingRef.current;
+      const hitB = hitP ? null : hitTestBody(worldPos.x, worldPos.y);
+      const { start, type } = connectingRef.current;
       connectingRef.current = null;
 
-      if (hitP && hitP.id !== startId) {
-        const a = world.particles.find((p) => p.id === startId);
-        const b = hitP;
-        if (a) {
-          const dist = Math.max(0.1, Math.hypot(b.x - a.x, b.y - a.y));
-          const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-          if (type === 'spring') {
-            world.springs.push({
-              id: `s_${uid}`,
-              aId: a.id,
-              bId: b.id,
-              k: 25,
-              damping: 0.1,
-              restLength: dist,
-            });
-          } else if (type === 'rod') {
-            world.rods.push({ id: `r_${uid}`, aId: a.id, bId: b.id, length: dist });
-          } else {
-            world.ropes.push({ id: `rp_${uid}`, aId: a.id, bId: b.id, length: dist });
-          }
-          onWorldMutated();
+      const end = pickLinkEnd(hitP, hitB, worldPos);
+      const entities = new EntityIndex(world);
+      const a = entities.anchor(start.id, start.local);
+      const b = end ? entities.anchor(end.id, end.local) : null;
+      if (end && a && b && a.target !== b.target) {
+        const dist = Math.max(0.1, Math.hypot(b.x - a.x, b.y - a.y));
+        const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const ends: LinkEnds = {
+          aId: start.id,
+          aLocal: start.local,
+          bId: end.id,
+          bLocal: end.local,
+        };
+        if (type === 'spring') {
+          world.springs.push({ id: `s_${uid}`, ...ends, k: 25, damping: 0.1, restLength: dist });
+        } else if (type === 'rod') {
+          world.rods.push({ id: `r_${uid}`, ...ends, length: dist });
+        } else {
+          world.ropes.push({ id: `rp_${uid}`, ...ends, length: dist });
         }
+        onWorldMutated();
       }
     }
 
@@ -1275,10 +1275,10 @@ export function CanvasView({
   const guideText =
     activeTool === 'pulley'
       ? chainCount === 0
-        ? '滑車 (1/3): 端点Aの質点をクリック'
+        ? '滑車 (1/3): 端点Aの質点・剛体をクリック'
         : chainCount === 1
-        ? '滑車 (2/3): 滑車軸になる質点Pをクリック'
-        : '滑車 (3/3): 端点Bの質点をクリック'
+        ? '滑車 (2/3): 滑車軸になる質点・剛体Pをクリック'
+        : '滑車 (3/3): 端点Bの質点・剛体をクリック'
       : activeTool === 'torsion'
       ? chainCount === 0
         ? 'ねじりばね (1/3): 腕Aの質点をクリック'

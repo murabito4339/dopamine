@@ -1,6 +1,7 @@
 import { getParticlePhysicalRadius } from '../engine/collision';
 import { getWorldVertices } from '../engine/rigidBodyUtils';
-import { getEffectiveThrusterForce } from '../engine/solver';
+import { getEffectiveThrusterForce } from '../engine/forces';
+import { EntityIndex } from '../engine/links';
 import type { CurveMode, Particle, RigidBody, Vec2, WorldState } from '../engine/types';
 
 export interface Camera {
@@ -339,6 +340,8 @@ export function drawWorld(
   const bodyMap = new Map<string, RigidBody>();
   for (const b of world.bodies) bodyMap.set(b.id, b);
 
+  const entities = new EntityIndex(world);
+
   // 1. 軌跡（加算合成グロー）
   if (options.showTrails) {
     for (const p of world.particles) {
@@ -439,8 +442,8 @@ export function drawWorld(
 
   // 5. バネ
   for (const s of world.springs) {
-    const a = particleMap.get(s.aId);
-    const b = particleMap.get(s.bId);
+    const a = entities.anchor(s.aId, s.aLocal);
+    const b = entities.anchor(s.bId, s.bLocal);
     if (!a || !b) continue;
     const sa = worldToScreen(a.x, a.y, cam, width, height);
     const sb = worldToScreen(b.x, b.y, cam, width, height);
@@ -449,8 +452,8 @@ export function drawWorld(
 
   // 6. 剛体棒
   for (const r of world.rods) {
-    const a = particleMap.get(r.aId);
-    const b = particleMap.get(r.bId);
+    const a = entities.anchor(r.aId, r.aLocal);
+    const b = entities.anchor(r.bId, r.bLocal);
     if (!a || !b) continue;
     const sa = worldToScreen(a.x, a.y, cam, width, height);
     const sb = worldToScreen(b.x, b.y, cam, width, height);
@@ -467,8 +470,8 @@ export function drawWorld(
 
   // 7. 紐
   for (const rp of world.ropes) {
-    const a = particleMap.get(rp.aId);
-    const b = particleMap.get(rp.bId);
+    const a = entities.anchor(rp.aId, rp.aLocal);
+    const b = entities.anchor(rp.bId, rp.bLocal);
     if (!a || !b) continue;
     const sa = worldToScreen(a.x, a.y, cam, width, height);
     const sb = worldToScreen(b.x, b.y, cam, width, height);
@@ -478,9 +481,9 @@ export function drawWorld(
 
   // 8. 滑車
   for (const pl of world.pulleys) {
-    const p = particleMap.get(pl.pulleyId);
-    const a = particleMap.get(pl.aId);
-    const b = particleMap.get(pl.bId);
+    const p = entities.anchor(pl.pulleyId, pl.pulleyLocal);
+    const a = entities.anchor(pl.aId, pl.aLocal);
+    const b = entities.anchor(pl.bId, pl.bLocal);
     if (!p || !a || !b) continue;
     const sp = worldToScreen(p.x, p.y, cam, width, height);
     const sa = worldToScreen(a.x, a.y, cam, width, height);
@@ -509,6 +512,27 @@ export function drawWorld(
     ctx.fill();
     ctx.stroke();
     ctx.restore();
+  }
+
+  // 8.5. 剛体側の接続点
+  for (const link of [...world.springs, ...world.rods, ...world.ropes, ...world.pulleys]) {
+    for (const [id, local] of [
+      [link.aId, link.aLocal],
+      [link.bId, link.bLocal],
+    ] as const) {
+      const anchor = local ? entities.anchor(id, local) : null;
+      if (!anchor) continue;
+      const sp = worldToScreen(anchor.x, anchor.y, cam, width, height);
+      ctx.save();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // 9. ねじりばね（3質点）
@@ -735,30 +759,22 @@ export function drawWorld(
       (options.previewType === 'spring' ||
         options.previewType === 'rod' ||
         options.previewType === 'rope') &&
-      options.connectStartId &&
+      options.previewStartWorld &&
       options.previewEndWorld
     ) {
-      const startP = particleMap.get(options.connectStartId);
-      if (startP) {
-        const s1 = worldToScreen(startP.x, startP.y, cam, width, height);
-        const s2 = worldToScreen(
-          options.previewEndWorld.x,
-          options.previewEndWorld.y,
-          cam,
-          width,
-          height
-        );
-        ctx.strokeStyle =
-          options.previewType === 'spring'
-            ? '#38bdf8'
-            : options.previewType === 'rope'
-            ? '#fbbf24'
-            : '#e2e8f0';
-        ctx.beginPath();
-        ctx.moveTo(s1.x, s1.y);
-        ctx.lineTo(s2.x, s2.y);
-        ctx.stroke();
-      }
+      const { previewStartWorld: from, previewEndWorld: to } = options;
+      const s1 = worldToScreen(from.x, from.y, cam, width, height);
+      const s2 = worldToScreen(to.x, to.y, cam, width, height);
+      ctx.strokeStyle =
+        options.previewType === 'spring'
+          ? '#38bdf8'
+          : options.previewType === 'rope'
+          ? '#fbbf24'
+          : '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.stroke();
     } else if (
       (options.previewType === 'wall' || options.previewType === 'hinge') &&
       options.previewStartWorld &&

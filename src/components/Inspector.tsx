@@ -5,6 +5,7 @@ import {
   generateCurvePoints,
   type FamousCurveKind,
 } from '../engine/curveUtils';
+import { linkEndLabel, linkTouches } from '../engine/links';
 import { computeBodyInertia } from '../engine/rigidBodyUtils';
 import type {
   BodyMotionType,
@@ -12,6 +13,7 @@ import type {
   CurveMode,
   CurveSpec,
   KinematicMotion,
+  LinkEnds,
   ThrusterMode,
   WallCurve,
   WorldState,
@@ -104,15 +106,15 @@ export function Inspector({
       ? world.thrusters.find((th) => th.id === selection.id) ?? null
       : null;
 
-  const connectedSprings = particle
-    ? world.springs.filter((s) => s.aId === particle.id || s.bId === particle.id)
-    : [];
-  const connectedRods = particle
-    ? world.rods.filter((r) => r.aId === particle.id || r.bId === particle.id)
-    : [];
-  const connectedRopes = particle
-    ? world.ropes.filter((rp) => rp.aId === particle.id || rp.bId === particle.id)
-    : [];
+  const isConnected = (link: LinkEnds) =>
+    particle
+      ? linkTouches(link, 'particle', particle.id)
+      : body
+      ? linkTouches(link, 'body', body.id)
+      : false;
+  const connectedSprings = world.springs.filter(isConnected);
+  const connectedRods = world.rods.filter(isConnected);
+  const connectedRopes = world.ropes.filter(isConnected);
 
   const getLabel = (id: string) => world.particles.find((p) => p.id === id)?.label ?? '?';
   const getBodyLabel = (id: string) => world.bodies.find((b) => b.id === id)?.label ?? '?';
@@ -123,6 +125,148 @@ export function Inspector({
     targetCurve.points = generateCurvePoints(targetCurve.spec);
     onMutateWorld();
   };
+
+  /** 選択中の質点・剛体につながるバネ・棒・紐の一覧 */
+  const connectedLinks = (
+    <>
+      {connectedSprings.length > 0 && (
+        <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
+          <div className="text-[11px] font-medium text-slate-400">接続中のバネ</div>
+          {connectedSprings.map((s) => (
+            <div key={s.id} className="space-y-1.5 rounded bg-black/30 p-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span>
+                  {linkEndLabel(world, s.aId, s.aLocal)} 〰 {linkEndLabel(world, s.bId, s.bLocal)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    world.springs = world.springs.filter((item) => item.id !== s.id);
+                    onMutateWorld();
+                  }}
+                  className="text-rose-400 hover:underline"
+                >
+                  切断
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <NumberField
+                  label="k"
+                  value={s.k}
+                  step={1}
+                  min={0}
+                  onChange={(v) => {
+                    s.k = Math.max(0, v);
+                    onMutateWorld();
+                  }}
+                />
+                <NumberField
+                  label="減衰 c"
+                  value={s.damping}
+                  step={0.05}
+                  min={0}
+                  onChange={(v) => {
+                    s.damping = Math.max(0, v);
+                    onMutateWorld();
+                  }}
+                />
+                <NumberField
+                  label="自然長"
+                  value={s.restLength}
+                  step={0.05}
+                  min={0.05}
+                  onChange={(v) => {
+                    s.restLength = Math.max(0.05, v);
+                    onMutateWorld();
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {connectedRods.length > 0 && (
+        <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
+          <div className="text-[11px] font-medium text-slate-400">接続中の棒（剛体拘束）</div>
+          {connectedRods.map((r) => (
+            <div
+              key={r.id}
+              className="flex items-center justify-between gap-2 rounded bg-black/30 p-2"
+            >
+              <span className="text-[11px]">
+                {linkEndLabel(world, r.aId, r.aLocal)} — {linkEndLabel(world, r.bId, r.bLocal)}
+              </span>
+              <input
+                type="number"
+                step={0.05}
+                min={0.05}
+                value={Number(r.length.toFixed(2))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val)) {
+                    r.length = Math.max(0.05, val);
+                    onMutateWorld();
+                  }
+                }}
+                className="w-20 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-right text-slate-200"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  world.rods = world.rods.filter((item) => item.id !== r.id);
+                  onMutateWorld();
+                }}
+                className="text-[11px] text-rose-400 hover:underline"
+              >
+                切断
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {connectedRopes.length > 0 && (
+        <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
+          <div className="text-[11px] font-medium text-amber-300/90">接続中の紐（たるみ可）</div>
+          {connectedRopes.map((rp) => (
+            <div
+              key={rp.id}
+              className="flex items-center justify-between gap-2 rounded bg-black/30 p-2"
+            >
+              <span className="text-[11px]">
+                {linkEndLabel(world, rp.aId, rp.aLocal)} ⌒ {linkEndLabel(world, rp.bId, rp.bLocal)}
+              </span>
+              <input
+                type="number"
+                step={0.05}
+                min={0.05}
+                value={Number(rp.length.toFixed(2))}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val)) {
+                    rp.length = Math.max(0.05, val);
+                    onMutateWorld();
+                  }
+                }}
+                className="w-20 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-right text-slate-200"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  world.ropes = world.ropes.filter((item) => item.id !== rp.id);
+                  onMutateWorld();
+                }}
+                className="text-[11px] text-rose-400 hover:underline"
+              >
+                切断
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
 
   const hasSelection =
     particle || body || wall || curve || pulley || torsion || hinge || thruster;
@@ -264,142 +408,7 @@ export function Inspector({
               />
             </div>
 
-            {connectedSprings.length > 0 && (
-              <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
-                <div className="text-[11px] font-medium text-slate-400">接続中のバネ</div>
-                {connectedSprings.map((s) => (
-                  <div key={s.id} className="space-y-1.5 rounded bg-black/30 p-2">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span>
-                        P{getLabel(s.aId)} 〰 P{getLabel(s.bId)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          world.springs = world.springs.filter((item) => item.id !== s.id);
-                          onMutateWorld();
-                        }}
-                        className="text-rose-400 hover:underline"
-                      >
-                        切断
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <NumberField
-                        label="k"
-                        value={s.k}
-                        step={1}
-                        min={0}
-                        onChange={(v) => {
-                          s.k = Math.max(0, v);
-                          onMutateWorld();
-                        }}
-                      />
-                      <NumberField
-                        label="減衰 c"
-                        value={s.damping}
-                        step={0.05}
-                        min={0}
-                        onChange={(v) => {
-                          s.damping = Math.max(0, v);
-                          onMutateWorld();
-                        }}
-                      />
-                      <NumberField
-                        label="自然長"
-                        value={s.restLength}
-                        step={0.05}
-                        min={0.05}
-                        onChange={(v) => {
-                          s.restLength = Math.max(0.05, v);
-                          onMutateWorld();
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {connectedRods.length > 0 && (
-              <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
-                <div className="text-[11px] font-medium text-slate-400">接続中の棒（剛体拘束）</div>
-                {connectedRods.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex items-center justify-between gap-2 rounded bg-black/30 p-2"
-                  >
-                    <span className="text-[11px]">
-                      P{getLabel(r.aId)} — P{getLabel(r.bId)}
-                    </span>
-                    <input
-                      type="number"
-                      step={0.05}
-                      min={0.05}
-                      value={Number(r.length.toFixed(2))}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (Number.isFinite(val)) {
-                          r.length = Math.max(0.05, val);
-                          onMutateWorld();
-                        }
-                      }}
-                      className="w-20 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-right text-slate-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        world.rods = world.rods.filter((item) => item.id !== r.id);
-                        onMutateWorld();
-                      }}
-                      className="text-[11px] text-rose-400 hover:underline"
-                    >
-                      切断
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {connectedRopes.length > 0 && (
-              <div className="mt-2 space-y-2 border-t border-white/10 pt-2">
-                <div className="text-[11px] font-medium text-amber-300/90">接続中の紐（たるみ可）</div>
-                {connectedRopes.map((rp) => (
-                  <div
-                    key={rp.id}
-                    className="flex items-center justify-between gap-2 rounded bg-black/30 p-2"
-                  >
-                    <span className="text-[11px]">
-                      P{getLabel(rp.aId)} ⌒ P{getLabel(rp.bId)}
-                    </span>
-                    <input
-                      type="number"
-                      step={0.05}
-                      min={0.05}
-                      value={Number(rp.length.toFixed(2))}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (Number.isFinite(val)) {
-                          rp.length = Math.max(0.05, val);
-                          onMutateWorld();
-                        }
-                      }}
-                      className="w-20 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-right text-slate-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        world.ropes = world.ropes.filter((item) => item.id !== rp.id);
-                        onMutateWorld();
-                      }}
-                      className="text-[11px] text-rose-400 hover:underline"
-                    >
-                      切断
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            {connectedLinks}
           </div>
         )}
 
@@ -698,6 +707,8 @@ export function Inspector({
                 }}
               />
             </div>
+
+            {connectedLinks}
           </div>
         )}
 
@@ -706,10 +717,14 @@ export function Inspector({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-mono text-amber-300">
-                P{getLabel(pulley.aId)} — [軸 P{getLabel(pulley.pulleyId)}] — P{getLabel(pulley.bId)}
+                {linkEndLabel(world, pulley.aId, pulley.aLocal)} — [軸{' '}
+                {linkEndLabel(world, pulley.pulleyId, pulley.pulleyLocal)}] —{' '}
+                {linkEndLabel(world, pulley.bId, pulley.bLocal)}
               </span>
               <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
-                {world.particles.find((p) => p.id === pulley.pulleyId)?.isFixed
+                {(pulley.pulleyLocal
+                  ? world.bodies.find((b) => b.id === pulley.pulleyId)?.motionType === 'static'
+                  : world.particles.find((p) => p.id === pulley.pulleyId)?.isFixed)
                   ? '固定滑車'
                   : '動滑車'}
               </span>

@@ -69,10 +69,10 @@ export const TOOL_GROUPS: ToolGroup[] = [
   {
     title: '接続',
     tools: [
-      { id: 'spring', label: 'バネ', glyph: '〰', hint: '質点 A から B へドラッグしてバネを接続' },
-      { id: 'rod', label: '棒', glyph: '━', hint: '質点 A から B へドラッグして剛体棒を接続' },
-      { id: 'rope', label: '紐', glyph: '⌒', hint: '質点 A から B へドラッグしてたるむ紐を接続' },
-      { id: 'pulley', label: '滑車', glyph: '⊙', hint: '質点 A → 滑車軸 P → 質点 B の順に 3 点クリックで滑車を作成' },
+      { id: 'spring', label: 'バネ', glyph: '〰', hint: '質点・剛体の A から B へドラッグしてバネを接続（剛体は触れた点に固定、中心付近は重心に吸着）' },
+      { id: 'rod', label: '棒', glyph: '━', hint: '質点・剛体の A から B へドラッグして剛体棒を接続（剛体は触れた点に固定、中心付近は重心に吸着）' },
+      { id: 'rope', label: '紐', glyph: '⌒', hint: '質点・剛体の A から B へドラッグしてたるむ紐を接続（剛体は触れた点に固定、中心付近は重心に吸着）' },
+      { id: 'pulley', label: '滑車', glyph: '⊙', hint: '端点 A → 滑車軸 P → 端点 B の順に 3 点クリックで滑車を作成（質点・剛体のどちらにも付けられます）' },
       { id: 'hinge', label: '回転軸', glyph: '⊕', hint: '剛体をクリックで背景にピン留め ／ 別の剛体へドラッグで剛体同士をピン連結' },
       { id: 'torsion', label: 'ねじりばね', glyph: '∡', hint: '腕 A → 支点 C → 腕 B の順に 3 点クリックで角度バネを作成' },
     ],

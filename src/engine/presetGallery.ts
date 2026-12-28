@@ -1,3 +1,4 @@
+import { localToWorld } from './links';
 import type {
   BodyShape,
   Particle,
@@ -14,7 +15,8 @@ import type {
 /**
  * 追加プリセット集。
  * 設計上の注意（エンジンの仕様）:
- * - 直線壁 (walls) と曲線 (curves) に当たるのは質点だけ。剛体の床には static の剛体を使う。
+ * - 直線壁 (walls) と曲線台 (ramp) には質点も剛体も当たる。レール (rail) に乗るのは質点だけ。
+ * - 剛体と壁・曲線台の摩擦は両者の係数の相乗平均。片方が 0 なら摩擦なしになる。
  * - ジョイントで繋いだ剛体同士も衝突するため、繋ぐときは隙間を空ける。
  */
 
@@ -1020,7 +1022,133 @@ function rollingRace(): WorldState {
   });
 }
 
+/** 剛体が曲線台の上を滑る・転がる */
+function bowlShapes(): WorldState {
+  const R = 1.7;
+  const cy = 1.0;
+  const bowl: Vec2[] = Array.from({ length: 73 }, (_, i) => {
+    const a = -Math.PI / 2 + ((i - 36) / 36) * 1.45;
+    return { x: R * Math.cos(a), y: cy + R * Math.sin(a) };
+  });
+  /** 底から角度 a の位置で、曲面に接するように置く */
+  const onBowl = (a: number, height: number) => ({
+    x: (R - height) * Math.sin(a),
+    y: cy - (R - height) * Math.cos(a),
+    angle: a,
+  });
+  const disc = onBowl(-1.2, 0.18);
+  const box = onBowl(0.75, 0.11);
+  const tri = onBowl(1.25, 0.12);
+  return world({
+    curves: [{ ...rampCurve('c_bowl', bowl, 0, SLATE), friction: 1 }],
+    bodies: [
+      body('b_disc', { kind: 'circle', radius: 0.17 }, disc.x, disc.y, {
+        mass: 2,
+        friction: 0.6,
+        restitution: 0.5,
+        color: SKY,
+      }),
+      body('b_box', { kind: 'rect', width: 0.36, height: 0.2 }, box.x, box.y, {
+        angle: box.angle,
+        friction: 0.01,
+        restitution: 0.5,
+        color: PINK,
+      }),
+      body('b_tri', { kind: 'equilateral-triangle', size: 0.34 }, tri.x, tri.y, {
+        angle: tri.angle,
+        friction: 0.01,
+        restitution: 0.5,
+        color: GREEN,
+      }),
+    ],
+    settings: { maxTrailLength: 90 },
+  });
+}
+
 // --- 機械・からくり ---
+
+/** 紐とバネで吊った看板 */
+function hangingSigns(): WorldState {
+  const signShape: BodyShape = { kind: 'rect', width: 1.5, height: 0.5 };
+  const plateShape: BodyShape = { kind: 'rect', width: 0.9, height: 0.28 };
+  const pinL = pin('pinL', -0.95, 1.7);
+  const pinR = pin('pinR', 0.95, 1.7);
+  const sign = body('b_sign', signShape, 0, 0.65, { mass: 3, vx: 1.6, color: AMBER });
+  const plate = body('b_plate', plateShape, 0, -0.25, { mass: 1, color: SKY });
+  const ropeLength = Math.hypot(0.95 - 0.7, 1.7 - 0.9);
+  return world({
+    particles: [pinL, pinR],
+    bodies: [sign, plate],
+    ropes: [
+      { id: 'rp_l', aId: 'pinL', bId: 'b_sign', bLocal: { x: -0.7, y: 0.25 }, length: ropeLength },
+      { id: 'rp_r', aId: 'pinR', bId: 'b_sign', bLocal: { x: 0.7, y: 0.25 }, length: ropeLength },
+    ],
+    springs: ([-1, 1] as const).map((side) => ({
+      id: `s_${side}`,
+      aId: 'b_sign',
+      aLocal: { x: side * 0.4, y: -0.25 },
+      bId: 'b_plate',
+      bLocal: { x: side * 0.4, y: 0.14 },
+      k: 60,
+      damping: 0.05,
+      restLength: 0.4,
+    })),
+    settings: { maxTrailLength: 120 },
+  });
+}
+
+/** バネとダンパーで車輪を支える車 */
+function suspensionCar(): WorldState {
+  const groundY = (x: number) => -1.05 + 0.13 * x * x + 0.035 * Math.sin(7 * x);
+  const ground: Vec2[] = Array.from({ length: 141 }, (_, i) => {
+    const x = -3.5 + i * 0.05;
+    return { x, y: groundY(x) };
+  });
+
+  const wheelR = 0.17;
+  const startX = -2.3;
+  const tilt = Math.atan(0.26 * startX);
+  const chassis = body('b_chassis', { kind: 'rect', width: 1.15, height: 0.2 }, startX, 0, {
+    mass: 3,
+    angle: tilt,
+    color: AMBER,
+  });
+  chassis.y = groundY(startX) + 0.7;
+
+  const wheels = ([-1, 1] as const).map((side) => {
+    const hub = localToWorld(chassis, { x: side * 0.44, y: -0.4 });
+    return body(side < 0 ? 'b_rear' : 'b_front', { kind: 'circle', radius: wheelR }, hub.x, hub.y, {
+      mass: 0.5,
+      friction: 0.9,
+      color: SKY,
+    });
+  });
+
+  return world({
+    curves: [{ ...rampCurve('c_ground', ground, 0, SLATE), friction: 0.9 }],
+    bodies: [chassis, ...wheels],
+    // 棒（アーム）が前後位置を決め、バネが上下の揺れを受け止める
+    rods: wheels.map((w, i) => ({
+      id: `r_arm${i}`,
+      aId: chassis.id,
+      aLocal: { x: i === 0 ? -0.06 : 0.06, y: -0.1 },
+      bId: w.id,
+      bLocal: { x: 0, y: 0 },
+      length: Math.hypot(0.38, 0.3),
+    })),
+    springs: wheels.map((w, i) => ({
+      id: `s_sus${i}`,
+      aId: chassis.id,
+      aLocal: { x: i === 0 ? -0.44 : 0.44, y: -0.1 },
+      bId: w.id,
+      bLocal: { x: 0, y: 0 },
+      k: 220,
+      damping: 5,
+      restLength: 0.36,
+    })),
+    settings: { maxTrailLength: 150 },
+  });
+}
 
 /** テオ・ヤンセン機構（1 本のクランクで左右 2 脚を動かす） */
 function jansenLegs(): WorldState {
@@ -1314,6 +1442,28 @@ export const GALLERY_PRESETS: GalleryPreset[] = [
     category: '剛体・積み木',
     description: '同じ傾きの坂でも、転がる円盤は回転にもエネルギーを使うため、摩擦なしで滑る箱より遅くなります。',
     build: rollingRace,
+  },
+  {
+    id: 'bowl-shapes',
+    name: 'おわんの中の円盤・箱・三角',
+    category: '剛体・積み木',
+    description: '曲線台の上を、円盤は転がり、箱と三角は滑り降ります。ぶつかりながら行き来し、やがて底に落ち着きます。',
+    build: bowlShapes,
+  },
+  {
+    id: 'hanging-signs',
+    name: '揺れる吊り看板 (紐とバネ)',
+    category: '機械・からくり',
+    description: '看板の角を2本の紐で吊り、その下に小さな板をバネで吊っています。剛体の好きな位置に紐やバネを付けられます。',
+    build: hangingSigns,
+  },
+  {
+    id: 'suspension-car',
+    name: 'サスペンション付きの車',
+    category: '機械・からくり',
+    description: '車輪をアーム (棒) とバネで車体につないだ車が、でこぼこの谷を行き来します。バネの k や減衰を変えて乗り心地を比べてみましょう。',
+    camera: { x: 0, y: -0.2, pixelsPerMeter: 82 },
+    build: suspensionCar,
   },
   {
     id: 'jansen-legs',

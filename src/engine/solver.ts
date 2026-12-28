@@ -1,26 +1,13 @@
 import { getParticlePhysicalRadius, resolveAllCollisions } from './collision';
+import { buildPointConstraints, solvePointConstraint } from './constraints';
+import { accumulateForces, ForceBuffer } from './forces';
+import { EntityIndex } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
-import type { Particle, RigidBody, Thruster, Vec2, WorldState } from './types';
+import type { Particle, Vec2, WorldState } from './types';
 
 const CONSTRAINT_ITERATIONS = 6;
 const HINGE_ITERATIONS = 8;
-const SOFTENING_SQ = 1e-4;
 const RESTING_VELOCITY_THRESHOLD = 0.22;
-
-function wrapAngle(rad: number): number {
-  return Math.atan2(Math.sin(rad), Math.cos(rad));
-}
-
-export function getEffectiveThrusterForce(th: Thruster, simTime: number): number {
-  switch (th.mode) {
-    case 'constant':
-      return th.force;
-    case 'oscillating':
-      return th.force + th.oscAmplitude * Math.sin(2 * Math.PI * th.oscFreq * simTime);
-    case 'manual':
-      return th.manualActive ? th.force : 0;
-  }
-}
 
 function closestPointOnSegment(
   px: number,
@@ -198,415 +185,110 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
   const dt = Math.min(Math.max(rawDt, 0), 1 / 30);
   if (dt <= 0) return;
 
-  const {
-    particles,
-    bodies,
-    springs,
-    rods,
-    ropes,
-    pulleys,
-    torsionSprings,
-    hinges,
-    thrusters,
-    walls,
-    curves,
-    settings,
-  } = world;
+  const { particles, bodies, hinges, walls, curves, settings } = world;
   const substeps = Math.max(1, Math.floor(settings.substeps));
   const subDt = dt / substeps;
 
-  const particleMap = new Map<string, Particle>();
-  const indexMap = new Map<string, number>();
-  particles.forEach((p, idx) => {
-    particleMap.set(p.id, p);
-    indexMap.set(p.id, idx);
-  });
+  const entities = new EntityIndex(world);
+  const forces = new ForceBuffer(particles.length, bodies.length);
+  const constraints = buildPointConstraints(world, entities);
+  const invInertias = bodies.map((b) =>
+    b.motionType === 'dynamic' && b.mass > 0 ? 1 / computeBodyInertia(b.shape, b.mass) : 0
+  );
 
-  const bodyMap = new Map<string, RigidBody>();
-  for (const b of bodies) {
-    bodyMap.set(b.id, b);
-  }
-
-  const fx = new Float64Array(particles.length);
-  const fy = new Float64Array(particles.length);
-  const predX = new Float64Array(particles.length);
-  const predY = new Float64Array(particles.length);
+  // 拘束を解く前の位置（拘束による速度変化の計算用）
+  const predParticles = new Float64Array(particles.length * 2);
+  const predBodies = new Float64Array(bodies.length * 3);
   const motorImpulses = new Float64Array(hinges.length);
 
   for (let step = 0; step < substeps; step++) {
     const simTime = world.time + step * subDt;
-    fx.fill(0);
-    fy.fill(0);
 
-    // 1. 質点への一様重力 & 空気抵抗
-    for (let i = 0; i < particles.length; i++) {
-      const p = particles[i];
-      if (p.isFixed) continue;
-
-      if (settings.gravityEnabled) {
-        fy[i] -= p.mass * settings.gravityY;
-      }
-      if (settings.airDrag > 0) {
-        fx[i] -= settings.airDrag * p.vx;
-        fy[i] -= settings.airDrag * p.vy;
-      }
+    // 1. 固定要素と、動きが決まっている剛体の速度
+    for (const p of particles) {
+      if (!p.isFixed) continue;
+      p.vx = 0;
+      p.vy = 0;
     }
-
-    // 2. 万有引力
-    if (settings.universalGravitationEnabled && settings.G !== 0) {
-      for (let i = 0; i < particles.length; i++) {
-        for (let j = i + 1; j < particles.length; j++) {
-          const a = particles[i];
-          const b = particles[j];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const distSq = dx * dx + dy * dy + SOFTENING_SQ;
-          const dist = Math.sqrt(distSq);
-          const forceMag = (settings.G * a.mass * b.mass) / distSq;
-          const dirX = dx / dist;
-          const dirY = dy / dist;
-
-          if (!a.isFixed) {
-            fx[i] += forceMag * dirX;
-            fy[i] += forceMag * dirY;
-          }
-          if (!b.isFixed) {
-            fx[j] -= forceMag * dirX;
-            fy[j] -= forceMag * dirY;
-          }
-        }
-      }
-    }
-
-    // 3. バネ・ダンパー力
-    for (const s of springs) {
-      const idxA = indexMap.get(s.aId);
-      const idxB = indexMap.get(s.bId);
-      if (idxA === undefined || idxB === undefined) continue;
-
-      const a = particles[idxA];
-      const b = particles[idxB];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 1e-9) continue;
-
-      const nx = dx / dist;
-      const ny = dy / dist;
-
-      const springForce = s.k * (dist - s.restLength);
-      const relVx = b.vx - a.vx;
-      const relVy = b.vy - a.vy;
-      const dampingForce = s.damping * (relVx * nx + relVy * ny);
-      const totalForce = springForce + dampingForce;
-
-      if (!a.isFixed) {
-        fx[idxA] += totalForce * nx;
-        fy[idxA] += totalForce * ny;
-      }
-      if (!b.isFixed) {
-        fx[idxB] -= totalForce * nx;
-        fy[idxB] -= totalForce * ny;
-      }
-    }
-
-    // 3.5. ねじりばね（3質点間の角度バネ）
-    for (const ts of torsionSprings) {
-      const idxA = indexMap.get(ts.aId);
-      const idxC = indexMap.get(ts.centerId);
-      const idxB = indexMap.get(ts.bId);
-      if (idxA === undefined || idxC === undefined || idxB === undefined) continue;
-
-      const a = particles[idxA];
-      const c = particles[idxC];
-      const b = particles[idxB];
-
-      const ux = a.x - c.x;
-      const uy = a.y - c.y;
-      const vx = b.x - c.x;
-      const vy = b.y - c.y;
-      const lenU = Math.hypot(ux, uy);
-      const lenV = Math.hypot(vx, vy);
-      if (lenU < 1e-4 || lenV < 1e-4) continue;
-
-      const theta = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
-      const dTheta = wrapAngle(theta - ts.restAngle);
-
-      const omegaCA = (ux * (a.vy - c.vy) - uy * (a.vx - c.vx)) / (lenU * lenU);
-      const omegaCB = (vx * (b.vy - c.vy) - vy * (b.vx - c.vx)) / (lenV * lenV);
-      const dOmega = omegaCB - omegaCA;
-
-      const torque = -ts.k * dTheta - ts.damping * dOmega;
-      const effLenU = Math.max(lenU, 0.05);
-      const effLenV = Math.max(lenV, 0.05);
-
-      const fAx = -(torque / effLenU) * (-uy / lenU);
-      const fAy = -(torque / effLenU) * (ux / lenU);
-      const fBx = (torque / effLenV) * (-vy / lenV);
-      const fBy = (torque / effLenV) * (vx / lenV);
-
-      if (!a.isFixed) {
-        fx[idxA] += fAx;
-        fy[idxA] += fAy;
-      }
-      if (!b.isFixed) {
-        fx[idxB] += fBx;
-        fy[idxB] += fBy;
-      }
-      if (!c.isFixed) {
-        fx[idxC] -= fAx + fBx;
-        fy[idxC] -= fAy + fBy;
-      }
-    }
-
-    // 3.6. 質点スラスター推力
-    for (const th of thrusters) {
-      if (th.targetKind !== 'particle') continue;
-      const idx = indexMap.get(th.targetId);
-      if (idx === undefined || particles[idx].isFixed) continue;
-
-      const fMag = getEffectiveThrusterForce(th, simTime);
-      if (fMag === 0) continue;
-
-      fx[idx] += fMag * Math.cos(th.localAngle);
-      fy[idx] += fMag * Math.sin(th.localAngle);
-    }
-
-    // 4. 質点の Symplectic Euler 更新
-    for (let i = 0; i < particles.length; i++) {
-      const p = particles[i];
-      if (p.isFixed) {
-        p.vx = 0;
-        p.vy = 0;
-        predX[i] = p.x;
-        predY[i] = p.y;
-        continue;
-      }
-
-      const invMass = p.mass > 0 ? 1 / p.mass : 0;
-      p.vx += fx[i] * invMass * subDt;
-      p.vy += fy[i] * invMass * subDt;
-      p.x += p.vx * subDt;
-      p.y += p.vy * subDt;
-
-      predX[i] = p.x;
-      predY[i] = p.y;
-    }
-
-    // 5. 剛体の速度更新
     for (const b of bodies) {
       if (b.motionType === 'static') {
         b.vx = 0;
         b.vy = 0;
         b.omega = 0;
-        continue;
-      }
-
-      if (b.motionType === 'kinematic') {
+      } else if (b.motionType === 'kinematic') {
         const wOsc = 2 * Math.PI * b.kinematic.freq;
-        const oscVx = b.kinematic.ampX * wOsc * Math.cos(wOsc * simTime);
-        const oscVy = b.kinematic.ampY * wOsc * Math.cos(wOsc * simTime);
-        b.vx = b.kinematic.vx + oscVx;
-        b.vy = b.kinematic.vy + oscVy;
+        b.vx = b.kinematic.vx + b.kinematic.ampX * wOsc * Math.cos(wOsc * simTime);
+        b.vy = b.kinematic.vy + b.kinematic.ampY * wOsc * Math.cos(wOsc * simTime);
         b.omega = b.kinematic.omega;
-        continue;
-      }
-
-      if (settings.gravityEnabled) {
-        b.vy -= settings.gravityY * subDt;
-      }
-      if (settings.airDrag > 0) {
-        const invM = b.mass > 0 ? 1 / b.mass : 0;
-        b.vx -= settings.airDrag * b.vx * invM * subDt;
-        b.vy -= settings.airDrag * b.vy * invM * subDt;
-        b.omega -= settings.airDrag * 0.2 * b.omega * subDt;
       }
     }
 
-    for (const th of thrusters) {
-      if (th.targetKind !== 'body') continue;
-      const b = bodyMap.get(th.targetId);
-      if (!b || b.motionType !== 'dynamic' || b.mass <= 0) continue;
+    // 2. すべての力を合計 (forces.ts の FORCE_LAWS)
+    accumulateForces({ world, entities, time: simTime }, forces);
 
-      const fMag = getEffectiveThrusterForce(th, simTime);
-      if (fMag === 0) continue;
-
-      const cosA = Math.cos(b.angle);
-      const sinA = Math.sin(b.angle);
-      const rx = th.localOffset.x * cosA - th.localOffset.y * sinA;
-      const ry = th.localOffset.x * sinA + th.localOffset.y * cosA;
-      const worldAngle = b.angle + th.localAngle;
-      const fxTh = fMag * Math.cos(worldAngle);
-      const fyTh = fMag * Math.sin(worldAngle);
-
-      const invM = 1 / b.mass;
-      const invI = 1 / computeBodyInertia(b.shape, b.mass);
-      b.vx += fxTh * invM * subDt;
-      b.vy += fyTh * invM * subDt;
-      b.omega += (rx * fyTh - ry * fxTh) * invI * subDt;
-    }
-
-    for (const h of hinges) {
-      if (!h.springEnabled) continue;
-      const bA = bodyMap.get(h.bodyAId);
-      if (!bA) continue;
-      const bB = h.bodyBId ? bodyMap.get(h.bodyBId) ?? null : null;
-      if (h.bodyBId && !bB) continue;
-
-      const invIA =
-        bA.motionType === 'dynamic' && bA.mass > 0
-          ? 1 / computeBodyInertia(bA.shape, bA.mass)
-          : 0;
-      const invIB =
-        bB && bB.motionType === 'dynamic' && bB.mass > 0
-          ? 1 / computeBodyInertia(bB.shape, bB.mass)
-          : 0;
-      if (invIA === 0 && invIB === 0) continue;
-
-      if (bB) {
-        const dTheta = wrapAngle(bB.angle - bA.angle - h.restAngle);
-        const dOmega = bB.omega - bA.omega;
-        const tau = -h.springK * dTheta - h.springDamping * dOmega;
-        bA.omega -= tau * invIA * subDt;
-        bB.omega += tau * invIB * subDt;
-      } else {
-        const dTheta = wrapAngle(bA.angle - h.restAngle);
-        const tau = -h.springK * dTheta - h.springDamping * bA.omega;
-        bA.omega += tau * invIA * subDt;
+    // 3. Symplectic Euler: 速度を更新してから位置を更新
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      if (!p.isFixed) {
+        const invMass = p.mass > 0 ? 1 / p.mass : 0;
+        p.vx += forces.particleFx[i] * invMass * subDt;
+        p.vy += forces.particleFy[i] * invMass * subDt;
+        p.x += p.vx * subDt;
+        p.y += p.vy * subDt;
       }
+      predParticles[i * 2] = p.x;
+      predParticles[i * 2 + 1] = p.y;
+    }
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      if (b.motionType === 'dynamic' && b.mass > 0) {
+        b.vx += (forces.bodyFx[i] / b.mass) * subDt;
+        b.vy += (forces.bodyFy[i] / b.mass) * subDt;
+        b.omega += forces.bodyTorque[i] * invInertias[i] * subDt;
+      }
+      if (b.motionType !== 'static') {
+        b.x += b.vx * subDt;
+        b.y += b.vy * subDt;
+        b.angle += b.omega * subDt;
+      }
+      predBodies[i * 3] = b.x;
+      predBodies[i * 3 + 1] = b.y;
+      predBodies[i * 3 + 2] = b.angle;
     }
 
-    for (const b of bodies) {
-      if (b.motionType === 'static') continue;
-      b.x += b.vx * subDt;
-      b.y += b.vy * subDt;
-      b.angle += b.omega * subDt;
-    }
-
-    // 6. 距離・滑車拘束
-    if (rods.length > 0 || ropes.length > 0 || pulleys.length > 0) {
+    // 4. 棒・紐・滑車の拘束 (constraints.ts)
+    if (constraints.length > 0) {
       for (let iter = 0; iter < CONSTRAINT_ITERATIONS; iter++) {
-        for (const rod of rods) {
-          const a = particleMap.get(rod.aId);
-          const b = particleMap.get(rod.bId);
-          if (!a || !b) continue;
-
-          const wA = a.isFixed || a.mass <= 0 ? 0 : 1 / a.mass;
-          const wB = b.isFixed || b.mass <= 0 ? 0 : 1 / b.mass;
-          const wSum = wA + wB;
-          if (wSum === 0) continue;
-
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 1e-9) continue;
-
-          const corr = (dist - rod.length) / dist;
-          if (wA > 0) {
-            const ratioA = wA / wSum;
-            a.x += ratioA * dx * corr;
-            a.y += ratioA * dy * corr;
-          }
-          if (wB > 0) {
-            const ratioB = wB / wSum;
-            b.x -= ratioB * dx * corr;
-            b.y -= ratioB * dy * corr;
-          }
-        }
-
-        for (const rope of ropes) {
-          const a = particleMap.get(rope.aId);
-          const b = particleMap.get(rope.bId);
-          if (!a || !b) continue;
-
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist <= rope.length || dist < 1e-9) continue;
-
-          const wA = a.isFixed || a.mass <= 0 ? 0 : 1 / a.mass;
-          const wB = b.isFixed || b.mass <= 0 ? 0 : 1 / b.mass;
-          const wSum = wA + wB;
-          if (wSum === 0) continue;
-
-          const corr = (dist - rope.length) / dist;
-          if (wA > 0) {
-            const ratioA = wA / wSum;
-            a.x += ratioA * dx * corr;
-            a.y += ratioA * dy * corr;
-          }
-          if (wB > 0) {
-            const ratioB = wB / wSum;
-            b.x -= ratioB * dx * corr;
-            b.y -= ratioB * dy * corr;
-          }
-        }
-
-        for (const pulley of pulleys) {
-          const p = particleMap.get(pulley.pulleyId);
-          const a = particleMap.get(pulley.aId);
-          const b = particleMap.get(pulley.bId);
-          if (!p || !a || !b) continue;
-
-          const dAx = a.x - p.x;
-          const dAy = a.y - p.y;
-          const dBx = b.x - p.x;
-          const dBy = b.y - p.y;
-          const distA = Math.hypot(dAx, dAy);
-          const distB = Math.hypot(dBx, dBy);
-          const total = distA + distB;
-          if (total <= pulley.length || distA < 1e-9 || distB < 1e-9) continue;
-
-          const uAx = dAx / distA;
-          const uAy = dAy / distA;
-          const uBx = dBx / distB;
-          const uBy = dBy / distB;
-          const gPx = -(uAx + uBx);
-          const gPy = -(uAy + uBy);
-
-          const wA = a.isFixed || a.mass <= 0 ? 0 : 1 / a.mass;
-          const wB = b.isFixed || b.mass <= 0 ? 0 : 1 / b.mass;
-          const wP = p.isFixed || p.mass <= 0 ? 0 : 1 / p.mass;
-          const denom = wA + wB + wP * (gPx * gPx + gPy * gPy);
-          if (denom < 1e-12) continue;
-
-          const lambda = -(total - pulley.length) / denom;
-          if (wA > 0) {
-            a.x += lambda * wA * uAx;
-            a.y += lambda * wA * uAy;
-          }
-          if (wB > 0) {
-            b.x += lambda * wB * uBx;
-            b.y += lambda * wB * uBy;
-          }
-          if (wP > 0) {
-            p.x += lambda * wP * gPx;
-            p.y += lambda * wP * gPy;
-          }
-        }
+        for (const c of constraints) solvePointConstraint(c);
       }
-
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         if (p.isFixed) continue;
-        p.vx += (p.x - predX[i]) / subDt;
-        p.vy += (p.y - predY[i]) / subDt;
+        p.vx += (p.x - predParticles[i * 2]) / subDt;
+        p.vy += (p.y - predParticles[i * 2 + 1]) / subDt;
+      }
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i];
+        if (b.motionType !== 'dynamic') continue;
+        b.vx += (b.x - predBodies[i * 3]) / subDt;
+        b.vy += (b.y - predBodies[i * 3 + 1]) / subDt;
+        b.omega += (b.angle - predBodies[i * 3 + 2]) / subDt;
       }
     }
 
-    // 7. 衝突解決
+    // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
     resolveAllCollisions(world);
 
-    // 8. 回転ジョイント＋モーター
+    // 6. 回転ジョイント＋モーター
     if (hinges.length > 0) {
       motorImpulses.fill(0);
 
       for (let iter = 0; iter < HINGE_ITERATIONS; iter++) {
         for (let hi = 0; hi < hinges.length; hi++) {
           const h = hinges[hi];
-          const bA = bodyMap.get(h.bodyAId);
+          const bA = entities.body(h.bodyAId);
           if (!bA) continue;
-          const bB = h.bodyBId ? bodyMap.get(h.bodyBId) ?? null : null;
+          const bB = h.bodyBId ? entities.body(h.bodyBId) : null;
           if (h.bodyBId && !bB) continue;
 
           const dynA = bA.motionType === 'dynamic' && bA.mass > 0;
@@ -696,7 +378,7 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
       }
     }
 
-    // 9. 壁・有名曲線台（片面接触） & レール拘束（両側ビーズ拘束）
+    // 7. 質点と壁・有名曲線台（片面接触）、レール拘束（両側ビーズ拘束）
     if (walls.length > 0 || curves.length > 0) {
       for (const p of particles) {
         if (p.isFixed) continue;
@@ -754,7 +436,7 @@ export function stepPhysics(world: WorldState, rawDt: number): void {
 
   world.time += dt;
 
-  // 10. 軌跡の記録
+  // 8. 軌跡の記録
   if (settings.maxTrailLength > 0) {
     for (const p of particles) {
       if (p.isFixed) continue;

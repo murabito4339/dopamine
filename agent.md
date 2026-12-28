@@ -23,6 +23,9 @@
    - **React、DOM、Canvas API、`window` オブジェクトに一切依存してはならない。**
    - すべての物理エンティティは JSON シリアライズ可能な Plain Object として定義する。
    - 物理法則・衝突判定（`collision.ts`）・形状ユーティリティ（`rigidBodyUtils.ts`）・積分ループ（`solver.ts`）・数式導出（`equations.ts`）を明確に分割する。
+   - **新しい力は `forces.ts` に `ForceLaw` を 1 つ書いて `FORCE_LAWS` に加える。** 力・位置エネルギー・数式の項を同じ場所で定義し、`solver.ts` や `equations.ts` に個別の力の処理を書かない。
+   - 新しい位置拘束は `constraints.ts` に $C(q)$ とその勾配として加える。
+   - 接続の端点は `links.ts` の `EntityIndex.anchor()` で解決し、質点か剛体かを個別に分岐しない（`aLocal` などのローカル座標があれば剛体側）。
 2. **描画層 (`src/renderer/`)**:
    - `WorldState` を受け取り Canvas へ描画する責務のみを持つ。描画中に物理状態を書き換えない。
 3. **UI層 (`src/components/`)**:
@@ -37,6 +40,7 @@
   - 運動モードは 3 種類：**Static（固定台・壁）・Dynamic（動く台・三角台・ブロック）・Kinematic（動く壁・回転する壁・振動台）**。
   - 慣性モーメント $I$ は各形状の重心周りの厳密な解析値を使用する。
 - **衝突応答**:
+  - 剛体と直線壁・曲線台は `polylineCollision.ts` で接触を求め、同じ Sequential Impulse で解決する（質点と壁・曲線台は `solver.ts` で個別に処理）。
   - 質点同士・質点vs剛体・剛体vs剛体を SAT（分離軸定理）＋クリッピング接触マニフォールド＋Sequential Impulse（反発・クーロン摩擦・位置補正）で統一的に解決する。
 - **拘束・リンク・駆動**:
   - バネ/ダンパー、剛体棒（両側距離拘束）、紐（片側距離拘束）、滑車（3点合計長拘束 $|PA|+|PB|\le L$）、ねじりばね、回転ジョイント＆モーター、スラスター。

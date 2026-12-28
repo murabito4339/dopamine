@@ -53,34 +53,40 @@ export interface RigidBody {
   trail: Vec2[];
 }
 
-export interface Spring {
-  id: string;
+/**
+ * 2 つの端点を持つ接続。
+ * aLocal / bLocal があれば、その端は剛体上の点（剛体の重心を原点とするローカル座標）。
+ * 省略時は質点に接続する。
+ */
+export interface LinkEnds {
   aId: string;
   bId: string;
+  aLocal?: Vec2;
+  bLocal?: Vec2;
+}
+
+export interface Spring extends LinkEnds {
+  id: string;
   k: number;
   damping: number;
   restLength: number;
 }
 
-export interface Rod {
+export interface Rod extends LinkEnds {
   id: string;
-  aId: string;
-  bId: string;
   length: number;
 }
 
-export interface Rope {
+export interface Rope extends LinkEnds {
   id: string;
-  aId: string;
-  bId: string;
   length: number;
 }
 
-export interface Pulley {
+export interface Pulley extends LinkEnds {
   id: string;
   pulleyId: string;
-  aId: string;
-  bId: string;
+  /** 滑車軸が剛体に付いている場合のローカル座標 */
+  pulleyLocal?: Vec2;
   length: number;
 }
 

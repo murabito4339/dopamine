@@ -6,6 +6,7 @@ import { ToolBar } from './components/ToolBar';
 import { ToolPalette } from './components/ToolPalette';
 import type { ToolType } from './components/tools';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
+import { removeEntity } from './engine/links';
 import { createPresetWorld, PRESETS } from './engine/presets';
 import { stepPhysics } from './engine/solver';
 import type { WorldState } from './engine/types';
@@ -124,28 +125,8 @@ export default function App() {
 
   const handleDeleteSelection = (sel: NonNullable<Selection>) => {
     const world = worldRef.current;
-    if (sel.kind === 'particle') {
-      world.particles = world.particles.filter((p) => p.id !== sel.id);
-      world.springs = world.springs.filter((s) => s.aId !== sel.id && s.bId !== sel.id);
-      world.rods = world.rods.filter((r) => r.aId !== sel.id && r.bId !== sel.id);
-      world.ropes = world.ropes.filter((rp) => rp.aId !== sel.id && rp.bId !== sel.id);
-      world.pulleys = world.pulleys.filter(
-        (pl) => pl.aId !== sel.id && pl.bId !== sel.id && pl.pulleyId !== sel.id
-      );
-      world.torsionSprings = world.torsionSprings.filter(
-        (ts) => ts.aId !== sel.id && ts.bId !== sel.id && ts.centerId !== sel.id
-      );
-      world.thrusters = world.thrusters.filter(
-        (th) => !(th.targetKind === 'particle' && th.targetId === sel.id)
-      );
-    } else if (sel.kind === 'body') {
-      world.bodies = world.bodies.filter((b) => b.id !== sel.id);
-      world.hinges = world.hinges.filter(
-        (h) => h.bodyAId !== sel.id && h.bodyBId !== sel.id
-      );
-      world.thrusters = world.thrusters.filter(
-        (th) => !(th.targetKind === 'body' && th.targetId === sel.id)
-      );
+    if (sel.kind === 'particle' || sel.kind === 'body') {
+      removeEntity(world, sel.kind, sel.id);
     } else if (sel.kind === 'wall') {
       world.walls = world.walls.filter((w) => w.id !== sel.id);
     } else if (sel.kind === 'curve') {
