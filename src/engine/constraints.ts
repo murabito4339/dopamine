@@ -18,6 +18,12 @@ export interface PointConstraint {
    */
   evaluate(anchors: Anchor[], grad: Float64Array): number;
   grad: Float64Array;
+  /**
+   * サブステップの始めの勾配と、重心から接続点へのベクトル。力はこの向きに加える。
+   * 動いた後の向きに加えると、張力がわずかに後ろ向きになり、エネルギーが減り続ける（SHAKE 法）。
+   */
+  startGrad: Float64Array;
+  startArm: Float64Array;
   /** 力がかかりすぎると壊れる接続。破断の判定に使う */
   link?: Breakable;
   /** 棒・紐・滑車か、スライダーの溝か */
@@ -52,6 +58,8 @@ function createConstraint(
     unilateral,
     evaluate,
     grad: new Float64Array(anchors.length * 2),
+    startGrad: new Float64Array(anchors.length * 2),
+    startArm: new Float64Array(anchors.length * 2),
     invMass: anchors.map(({ kind, target }) => {
       const movable =
         kind === 'particle'
@@ -167,21 +175,34 @@ export function buildPointConstraints(
   return out;
 }
 
-/** 拘束のずれ C を、質量と慣性モーメントの比に応じて各要素の位置・角度へ配分する */
-export function solvePointConstraint(c: PointConstraint): void {
-  const { anchors, grad, invMass, invInertia, owner } = c;
+/** サブステップの始め（位置を動かす前）に呼び、力を加える向きを決める */
+export function preparePointConstraint(c: PointConstraint): void {
+  c.anchors.forEach((a, i) => {
+    refreshAnchor(a);
+    c.startArm[i * 2] = a.rx;
+    c.startArm[i * 2 + 1] = a.ry;
+  });
+  if (Number.isNaN(c.evaluate(c.anchors, c.startGrad))) c.startGrad.fill(0);
+}
+
+/** 拘束のずれ C を、質量と慣性モーメントの比に応じて各要素の位置・角度へ配分する。直す前のずれの大きさ (m) を返す */
+export function solvePointConstraint(c: PointConstraint): number {
+  const { anchors, grad, startGrad, startArm, invMass, invInertia, owner } = c;
   for (const a of anchors) refreshAnchor(a);
 
   const value = c.evaluate(anchors, grad);
-  if (Number.isNaN(value) || (c.unilateral && value <= 0)) return;
+  if (Number.isNaN(value) || (c.unilateral && value <= 0)) return 0;
 
-  // 分母 J M^-1 J^T。同じ要素に付く点の J は先に合算する
+  // 分母 J M^-1 J₀^T（J₀ は始めの勾配）。同じ要素に付く点の J は先に合算する
   let denom = 0;
   for (let i = 0; i < anchors.length; i++) {
     if (owner[i] !== i || invMass[i] === 0) continue;
     let jx = 0;
     let jy = 0;
     let jTheta = 0;
+    let sx = 0;
+    let sy = 0;
+    let sTheta = 0;
     for (let k = i; k < anchors.length; k++) {
       if (owner[k] !== i) continue;
       const gx = grad[k * 2];
@@ -189,18 +210,25 @@ export function solvePointConstraint(c: PointConstraint): void {
       jx += gx;
       jy += gy;
       jTheta += anchors[k].rx * gy - anchors[k].ry * gx;
+      const fx = startGrad[k * 2];
+      const fy = startGrad[k * 2 + 1];
+      sx += fx;
+      sy += fy;
+      sTheta += startArm[k * 2] * fy - startArm[k * 2 + 1] * fx;
     }
-    denom += invMass[i] * (jx * jx + jy * jy) + invInertia[i] * jTheta * jTheta;
+    denom += invMass[i] * (jx * sx + jy * sy) + invInertia[i] * jTheta * sTheta;
   }
-  if (denom < 1e-12) return;
+  if (denom < 1e-12) return 0;
 
   const lambda = -value / denom;
   c.lambdaSum += lambda;
   for (let i = 0; i < anchors.length; i++) {
     if (invMass[i] === 0) continue;
-    const { target, rx, ry } = anchors[i];
-    const px = lambda * grad[i * 2];
-    const py = lambda * grad[i * 2 + 1];
+    const { target } = anchors[i];
+    const rx = startArm[i * 2];
+    const ry = startArm[i * 2 + 1];
+    const px = lambda * startGrad[i * 2];
+    const py = lambda * startGrad[i * 2 + 1];
     target.x += px * invMass[i];
     target.y += py * invMass[i];
     c.impulse[i * 3] += px;
@@ -210,4 +238,5 @@ export function solvePointConstraint(c: PointConstraint): void {
       (target as RigidBody).angle += (rx * py - ry * px) * invInertia[i];
     }
   }
+  return Math.abs(value);
 }

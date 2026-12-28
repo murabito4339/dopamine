@@ -1,6 +1,6 @@
 import { breakOverloadedLinks } from './breakage';
 import { getParticlePhysicalRadius, resolveAllCollisions } from './collision';
-import { buildPointConstraints, solvePointConstraint } from './constraints';
+import { buildPointConstraints, preparePointConstraint, solvePointConstraint } from './constraints';
 import { accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
 import { EntityIndex } from './links';
@@ -8,7 +8,9 @@ import { CONTACT, JOINT, type ForceProbe } from './probe';
 import { computeBodyInertia } from './rigidBodyUtils';
 import type { Particle, TrailPoint, Vec2, WorldState } from './types';
 
-const CONSTRAINT_ITERATIONS = 6;
+/** 位置の拘束は、ずれがこれより小さくなるまで繰り返す (m)。途中でやめるとエネルギーがずれる */
+const CONSTRAINT_TOLERANCE = 1e-9;
+const MAX_CONSTRAINT_ITERATIONS = 30;
 const RESTING_VELOCITY_THRESHOLD = 0.22;
 
 function closestPointOnSegment(
@@ -267,6 +269,8 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     probe?.beginSubstep();
     probe?.measureLaws(ctx);
 
+    for (const c of constraints) preparePointConstraint(c);
+
     // 3. Symplectic Euler: 速度を更新してから位置を更新
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
@@ -311,9 +315,11 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
 
     // 4. 棒・紐・滑車・スライダーの拘束 (constraints.ts)
     if (constraints.length > 0) {
-      for (let iter = 0; iter < CONSTRAINT_ITERATIONS; iter++) {
-        for (const c of constraints) solvePointConstraint(c);
+      for (let iter = 0; iter < MAX_CONSTRAINT_ITERATIONS; iter++) {
+        let error = 0;
+        for (const c of constraints) error = Math.max(error, solvePointConstraint(c));
         for (const { body, restAngle } of rotationLocks) body.angle = restAngle;
+        if (error < CONSTRAINT_TOLERANCE) break;
       }
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];

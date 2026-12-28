@@ -53,6 +53,9 @@ export interface CauseChange {
   angularMomentum: number;
 }
 
+/** いちばん大きい力に比べてこの割合より小さい力は、計算の残りかすなので出さない */
+const NEGLIGIBLE_FORCE = 1e-6;
+
 /** 物体 1 つにつき vx, vy, ω（または力積 x, y, 角力積）の 3 つを並べる */
 const STRIDE = 3;
 
@@ -331,6 +334,11 @@ export class ForceProbe {
           offsetY: anchor.ry,
         });
       });
+    }
+    for (const reading of out) {
+      const sizes = reading.arrows.map((a) => Math.hypot(a.fx, a.fy));
+      const limit = Math.max(0, ...sizes) * NEGLIGIBLE_FORCE;
+      reading.arrows = reading.arrows.filter((_, i) => sizes[i] > limit);
     }
     return out;
   }
