@@ -1,4 +1,5 @@
 import type { GasMonitor } from '../engine/gasMonitor';
+import { hasMolecularForce } from '../engine/molecules';
 import type { WorldState } from '../engine/types';
 import { GasTimeChart, Legend, SpeedChart } from './GasCharts';
 import { Section, Segmented } from './ui';
@@ -43,6 +44,13 @@ export function GasPanel({ world, monitor, selectedBoxId, onSelectBox }: GasPane
           <tbody>
             <Row label="粒子の数 N" value={String(report.count)} unit="個" />
             <Row label="温度 kT" value={report.kT.toFixed(3)} unit="J" />
+            {hasMolecularForce(world) && (
+              <Row
+                label="分子間力の強さとの比 kT/ε"
+                value={(report.kT / world.settings.molecularEnergy).toFixed(2)}
+                unit=""
+              />
+            )}
             {groups.map((g) => (
               <Row
                 key={g.mass}
@@ -64,7 +72,11 @@ export function GasPanel({ world, monitor, selectedBoxId, onSelectBox }: GasPane
         <p className="text-[11px] leading-relaxed text-ink-soft">
           {period}温度は、粒子 1 個の平均の運動エネルギー (J) で表します。
           {box &&
-            '圧力は、壁が受ける力を壁の長さで割った値です。粒子に大きさがあるぶん、理想気体より少し高くなります。'}
+            '圧力は、壁が受ける力を壁の長さで割った値です。'}
+          {box &&
+            (hasMolecularForce(world)
+              ? '粒子が引き合うと理想気体より低く、押し合うと高くなります。'
+              : '粒子に大きさがあるぶん、理想気体より少し高くなります。')}
           {box && world.settings.gravityEnabled && '重力があるので、下ほど濃く、圧力も高くなります。'}
         </p>
         {box && (

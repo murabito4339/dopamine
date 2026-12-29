@@ -5,6 +5,8 @@ import type { ForceBuffer } from './forces';
 import { GasSolver } from './gasSolver';
 import { HeatSolver } from './heatSolver';
 import type { EntityIndex } from './links';
+import { MolecularSolver } from './molecularSolver';
+import { hasMolecularForce } from './molecules';
 import { NetworkSolver } from './networkSolver';
 import type { ForceProbe } from './probe';
 import type { WallLine, WorldState } from './types';
@@ -57,6 +59,7 @@ export function createSubsystems(
   if (world.heatLinks.length > 0 || world.bodies.some((b) => b.heat)) {
     out.push(new HeatSolver(world, subDt));
   }
+  if (hasMolecularForce(world)) out.push(new MolecularSolver(world, subDt));
   if (world.gasBoxes.length > 0) out.push(new GasSolver(world, subDt));
   return out;
 }

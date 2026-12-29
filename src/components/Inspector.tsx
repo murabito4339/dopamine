@@ -1714,6 +1714,37 @@ export function Inspector({
         )}
       </Section>
 
+      <Section title="熱・統計">
+        <CheckField
+          label="質点どうしの分子間力"
+          checked={settings.molecularForceEnabled}
+          onChange={(checked) => {
+            settings.molecularForceEnabled = checked;
+            onMutateWorld();
+          }}
+        />
+        {settings.molecularForceEnabled && (
+          <>
+            <SliderField
+              label="強さ ε（引き離すのに要るエネルギー）"
+              value={settings.molecularEnergy}
+              min={0.01}
+              max={1}
+              step={0.01}
+              unit="J"
+              onChange={(v) => {
+                settings.molecularEnergy = v;
+                onMutateWorld();
+              }}
+            />
+            <p className="text-[11px] leading-relaxed text-ink-soft">
+              離れた質点どうしは引き合い、触れ合うほど近づくと反発します。質点どうしの衝突の設定は使いません。
+              気体の箱では、温度 kT が ε の半分より低いと集まって液体や固体になり、高いと気体になります。
+            </p>
+          </>
+        )}
+      </Section>
+
       <Section title="計算と表示">
         <SliderField
           label="軌跡の長さ"

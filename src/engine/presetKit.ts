@@ -14,6 +14,7 @@ import { createFieldSettings } from './fieldSettings';
 import { defaultSpec, type PartOf } from './networks';
 import { createPipe } from './gasPipes';
 import { createBodyHeat, createHeatLink } from './heat';
+import { DEFAULT_MOLECULAR_ENERGY } from './molecules';
 import { hueInk, INKS } from './palette';
 import type {
   BodyShape,
@@ -117,6 +118,8 @@ const DEFAULT_SETTINGS: Omit<WorldSettings, keyof FieldSettings> = {
   particleCollisionsEnabled: false,
   particleRestitution: 0.9,
   particleFriction: 0.05,
+  molecularForceEnabled: false,
+  molecularEnergy: DEFAULT_MOLECULAR_ENERGY,
 };
 
 type WorldParts = Partial<Omit<WorldState, 'settings' | 'time'>> & {

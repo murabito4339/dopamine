@@ -1,3 +1,4 @@
+import { isMolecularPair } from './molecules';
 import { collideBodyWithPolyline } from './polylineCollision';
 import { computeBodyInertia, getLocalVertices, getWorldVertices } from './rigidBodyUtils';
 import type { SolidWall } from './subsystems';
@@ -693,6 +694,8 @@ export function resolveAllCollisions(
       const pa = particleActors[i];
       const pb = particleActors[j];
       if (pa.invMass === 0 && pb.invMass === 0) continue;
+      // 分子間力は反発する力も含むので、衝突としては扱わない
+      if (isMolecularPair(world, particles[i], particles[j])) continue;
       const m = detectCircleVsCircle(
         pa,
         getParticlePhysicalRadius(particles[i]),

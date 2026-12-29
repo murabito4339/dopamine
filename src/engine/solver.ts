@@ -5,6 +5,7 @@ import { buildPointConstraints, preparePointConstraint, solvePointConstraint } f
 import { accumulateCoupledForces, accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
 import { EntityIndex } from './links';
+import { hasMolecularForce, molecularSubsteps } from './molecules';
 import { CONTACT, JOINT, type ForceProbe } from './probe';
 import { computeBodyInertia } from './rigidBodyUtils';
 import { createSubsystems } from './subsystems';
@@ -223,7 +224,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   if (dt <= 0) return;
 
   const { particles, bodies, walls, curves, settings } = world;
-  const substeps = Math.max(1, Math.floor(settings.substeps));
+  const substeps = Math.max(1, Math.floor(settings.substeps), molecularSubsteps(world, dt));
   const subDt = dt / substeps;
 
   const entities = new EntityIndex(world);
@@ -242,6 +243,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   // 回路・気体など、独自の状態を持つもの
   const subsystems = createSubsystems(world, entities, invInertias, subDt);
 
+  const isMolecular = hasMolecularForce(world);
   const contactLog = subsystems.find((s) => s.contactLog)?.contactLog;
 
   // 拘束を解く前の位置（拘束による速度変化の計算用）
@@ -349,6 +351,12 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       probe?.captureConstraints();
     }
 
+    // 分子間力は強いので、同じ区切りで測ると、壁や衝突の仕事に混ざってしまう
+    if (isMolecular) {
+      probe?.endSubstep();
+      probe?.beginSubstep();
+    }
+
     for (const s of subsystems) s.afterMove?.(simTime);
 
     // 5. 衝突解決（質点・剛体どうし、剛体と壁・曲線台）
@@ -428,8 +436,9 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       pushObjects.apply(probe);
       probe?.captureVelocityChange(pushObjects.cause);
     }
-    for (const s of subsystems) s.finish?.(simTime);
+    // 分子間力の後半分の加速を、壁の仕事に混ぜないよう、測り終えてから呼ぶ
     probe?.endSubstep();
+    for (const s of subsystems) s.finish?.(simTime);
   }
 
   const endCtx = { world, entities, time: world.time + dt };

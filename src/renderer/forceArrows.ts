@@ -6,7 +6,7 @@ import { drawArrow, INK, LABEL_FONT, PAPER } from './sketch';
 
 /** 力の矢印。色は、どのように伝わる力かで 3 つに分ける */
 export const FORCE_GROUPS = [
-  { id: 'field', label: '重力・場・抵抗・推進', color: INKS.magenta },
+  { id: 'field', label: '重力・場・分子間力・抵抗・推進', color: INKS.magenta },
   { id: 'link', label: 'ばね・張力・軸', color: INKS.blue },
   { id: 'contact', label: '接触・摩擦・気体の圧力', color: INKS.ochre },
 ] as const;

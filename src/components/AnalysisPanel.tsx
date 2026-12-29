@@ -7,6 +7,7 @@ import { FORCE_GROUPS, forceColor, formatForce, NET_FORCE_COLOR } from '../rende
 import { CylinderPanel } from './CylinderPanel';
 import { GasPanel, hasStatistics } from './GasPanel';
 import { HeatPanel } from './HeatPanel';
+import { MolecularPanel } from './MolecularPanel';
 import { PhasePlot } from './PhasePlot';
 import { CheckField, Section, Segmented } from './ui';
 
@@ -89,6 +90,7 @@ export function AnalysisPanel({
           onSelectBox={onSelectBox}
         />
       )}
+      <MolecularPanel world={world} selectedId={selectedId} />
       <Section title="保存量">
         <ul className="border-t border-rule">
           {recorder.report().map((q) => (

@@ -1,4 +1,5 @@
 import { createFieldSettings } from './fieldSettings';
+import { DEFAULT_MOLECULAR_ENERGY } from './molecules';
 import { convertLegacyColors } from './palette';
 import type { FieldSettings, WorldSettings, WorldState } from './types';
 
@@ -62,6 +63,8 @@ export function importWorld(json: string): WorldState | null {
     particleCollisionsEnabled: s.particleCollisionsEnabled ?? true,
     particleRestitution: s.particleRestitution ?? 0.8,
     particleFriction: s.particleFriction ?? 0.05,
+    molecularForceEnabled: s.molecularForceEnabled ?? false,
+    molecularEnergy: s.molecularEnergy ?? DEFAULT_MOLECULAR_ENERGY,
     ...importFieldSettings(s),
   });
   const known = world as unknown as Record<string, unknown>;

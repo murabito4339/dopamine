@@ -50,7 +50,7 @@ export function GasBoxEditor({
             edit(() => {
               // 切り替えた瞬間に温度が跳ばないよう、いまの温度から始める
               if (kind === 'insulated') delete box.wallTemperature;
-              else box.wallTemperature = Math.min(3, Math.max(0.05, meanKineticEnergy(own) || DEFAULT_KT));
+              else box.wallTemperature = Math.min(3, Math.max(0.01, meanKineticEnergy(own) || DEFAULT_KT));
             })
           }
         />
@@ -59,9 +59,9 @@ export function GasBoxEditor({
         <SliderField
           label="壁の温度 kT"
           value={box.wallTemperature}
-          min={0.05}
+          min={0.01}
           max={3}
-          step={0.05}
+          step={0.01}
           unit="J"
           onChange={(v) => edit(() => (box.wallTemperature = v))}
         />

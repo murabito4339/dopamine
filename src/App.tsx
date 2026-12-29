@@ -123,8 +123,12 @@ export default function App() {
     recorder.reset(worldRef.current);
     setSelection(null);
     // 気体や熱は、分布・p–V 図・温度の変化を見るためのもの
-    const { gasBoxes, cylinders, bodies } = worldRef.current;
-    if (gasBoxes.length + cylinders.length > 0 || bodies.some((b) => b.heat)) setRightTab('analysis');
+    const { gasBoxes, cylinders, bodies, settings } = worldRef.current;
+    const isThermal =
+      gasBoxes.length + cylinders.length > 0 ||
+      bodies.some((b) => b.heat) ||
+      settings.molecularForceEnabled;
+    if (isThermal) setRightTab('analysis');
     setEnergyHistory([]);
     syncAnalysis(false);
   };

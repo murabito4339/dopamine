@@ -11,6 +11,7 @@ import {
   thicknessOf,
 } from '../cylinders';
 import { bodyHeatCapacity } from '../heat';
+import { hasMolecularForce, molecularForces } from '../molecules';
 import type { Cylinder, RigidBody } from '../types';
 import { formatNum, type ForceContext, type ForceLaw } from './core';
 
@@ -140,9 +141,30 @@ const pistonDrag: ForceLaw = {
 /** 0.01 のような小さい面積を、有効数字を落とさずに書く */
 const formatArea = (area: number) => String(Number(area.toPrecision(3)));
 
+// --- 分子間力（質点どうし） ---
+
+const molecularForce: ForceLaw = {
+  id: 'molecular-force',
+  label: '分子間力',
+  isActive: ({ world }) => hasMolecularForce(world),
+  apply({ world }, out) {
+    const { fx, fy } = molecularForces(world);
+    fx.forEach((f, i) => out.addToParticle(i, f, fy[i]));
+  },
+  potential: ({ world }) => molecularForces(world).energy,
+  describe(_, target, terms) {
+    if (target.kind !== 'particle') return;
+    const r = `r_{${target.item.label}j}`;
+    terms.force.push(
+      `\\sum_j \\frac{24\\varepsilon}{${r}}\\left[2\\left(\\frac{\\sigma}{${r}}\\right)^{12} - \\left(\\frac{\\sigma}{${r}}\\right)^{6}\\right]\\hat{\\mathbf{r}}_{j${target.item.label}}`
+    );
+  },
+};
+
 export const THERMODYNAMIC_LAWS: readonly ForceLaw[] = [
   gasPressure,
   atmosphere,
   pistonDrag,
   bodyHeat,
+  molecularForce,
 ];

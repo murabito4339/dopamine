@@ -606,6 +606,10 @@ export interface WorldSettings extends FieldSettings {
   particleCollisionsEnabled: boolean;
   particleRestitution: number;
   particleFriction: number;
+  /** 質点どうしに分子間力（レナード＝ジョーンズ型）をかける。このとき質点どうしは、衝突の代わりに反発力ではね返る */
+  molecularForceEnabled: boolean;
+  /** 分子間力の強さ ε (J)。くっついた 2 個を引き離すのに要るエネルギー */
+  molecularEnergy: number;
 }
 
 export interface WorldState {
