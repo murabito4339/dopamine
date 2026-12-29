@@ -19,11 +19,14 @@ export const JOINT = TENSION + 1;
 export const CONTACT = TENSION + 2;
 export const GAS_WALL = TENSION + 3;
 
+/** 「変化の内訳」に出す、接触の名前。物体を温めた分は、同じ名前で差し引く */
+export const CONTACT_LABEL = '接触・摩擦';
+
 export const FORCE_CAUSES: readonly { id: string; label: string }[] = [
   ...FORCE_LAWS.map(({ id, label }) => ({ id, label })),
   { id: 'tension', label: '張力（棒・紐）' },
   { id: 'joint', label: '軸・溝・歯車' },
-  { id: 'contact', label: '接触・摩擦' },
+  { id: 'contact', label: CONTACT_LABEL },
   { id: 'gas-wall', label: '箱の壁（熱・ピストン）' },
 ];
 const CAUSE_COUNT = FORCE_CAUSES.length;

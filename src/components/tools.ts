@@ -40,6 +40,9 @@ export type ToolType =
   | 'gas-box'
   | 'cylinder'
   | 'cylinder-closed'
+  | 'vessel'
+  | 'pipe'
+  | 'heat-link'
   | 'delete';
 
 export interface ToolMeta {
@@ -225,6 +228,26 @@ const STATISTICS_GROUPS: ToolGroup[] = [
         id: 'cylinder-closed',
         label: '2 室の容器',
         hint: '端から端までドラッグして、動く仕切りで 2 つに分けた容器を置く。クリックだけなら横向き',
+      },
+      {
+        id: 'vessel',
+        label: '容器',
+        hint: '端から端までドラッグして、体積の変わらない容器を置く。クリックだけなら横向き',
+      },
+      {
+        id: 'pipe',
+        label: 'コック',
+        hint: '気体から別の気体へドラッグして、コックの付いた管でつなぐ。始めは閉じている。開閉は「設定」で行う',
+      },
+    ],
+  },
+  {
+    title: '物体の温度と熱',
+    tools: [
+      {
+        id: 'heat-link',
+        label: '熱の通り道',
+        hint: '剛体か気体から、別の剛体か気体へドラッグして、熱が伝わるようにつなぐ。つないだ剛体は温度を持つ',
       },
     ],
   },

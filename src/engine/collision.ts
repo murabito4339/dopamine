@@ -23,6 +23,22 @@ interface Actor {
   syncBack(): void;
 }
 
+/**
+ * 触れ合った 2 つの物のあいだの力積。b が (jx, jy) を、a が逆向きの力積を受ける。
+ * a が null なら、壁や曲線の台
+ */
+export interface ContactRecord {
+  a: Particle | RigidBody | null;
+  b: Particle | RigidBody | null;
+  jx: number;
+  jy: number;
+  /** それぞれの重心から見た、触れた点 */
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+}
+
 interface ContactPoint {
   x: number;
   y: number;
@@ -441,7 +457,7 @@ function detectPolygonVsPolygon(
 
 // --- Sequential Impulse ソルバー ---
 
-function solveManifolds(manifolds: Manifold[]): void {
+function solveManifolds(manifolds: Manifold[], record?: (m: Manifold) => void): void {
   if (manifolds.length === 0) return;
 
   // 反発後の目標速度は衝突前の速度から一度だけ決める。
@@ -525,6 +541,8 @@ function solveManifolds(manifolds: Manifold[]): void {
     }
   }
 
+  // 触れた点の位置は、めり込みを直す前の重心から測る
+  if (record) manifolds.forEach(record);
   for (const m of manifolds) correctPenetration(m);
 }
 
@@ -543,6 +561,25 @@ function correctPenetration({ a, b, normalX: nx, normalY: ny, contacts }: Manifo
 
   a.shiftPosition(-corrMag * a.invMass * nx, -corrMag * a.invMass * ny);
   b.shiftPosition(corrMag * b.invMass * nx, corrMag * b.invMass * ny);
+}
+
+function recordContacts(
+  { a, b, normalX: nx, normalY: ny, contacts }: Manifold,
+  owners: ReadonlyMap<Actor, Particle | RigidBody>,
+  log: ContactRecord[]
+): void {
+  for (const c of contacts) {
+    log.push({
+      a: owners.get(a) ?? null,
+      b: owners.get(b) ?? null,
+      jx: c.normalImpulse * nx - c.tangentImpulse * ny,
+      jy: c.normalImpulse * ny + c.tangentImpulse * nx,
+      ax: c.x - a.x,
+      ay: c.y - a.y,
+      bx: c.x - b.x,
+      by: c.y - b.y,
+    });
+  }
 }
 
 /**
@@ -632,8 +669,13 @@ function findNearbyParticles(particles: readonly Particle[]): [number, number][]
  * ワールド内の質点・剛体間の衝突と、剛体と壁・曲線台の衝突を検出して解決する。
  * （質点と壁・曲線台の衝突は solver.ts で個別に処理する）
  * walls は剛体が当たる直線の壁で、気体の箱の壁も含む。
+ * contactLog を渡すと、触れた所の力積を書き足す（動きは変わらない）。
  */
-export function resolveAllCollisions(world: WorldState, walls: readonly SolidWall[]): void {
+export function resolveAllCollisions(
+  world: WorldState,
+  walls: readonly SolidWall[],
+  contactLog?: ContactRecord[]
+): void {
   const { particles, bodies, curves, settings } = world;
   const particleActors = particles.map(makeParticleActor);
   const bodyActors = bodies.map(makeRigidBodyActor);
@@ -764,7 +806,14 @@ export function resolveAllCollisions(world: WorldState, walls: readonly SolidWal
     }
   }
 
-  solveManifolds(manifolds);
+  if (contactLog) {
+    const owners = new Map<Actor, Particle | RigidBody>();
+    particles.forEach((p, i) => owners.set(particleActors[i], p));
+    bodies.forEach((b, i) => owners.set(bodyActors[i], b));
+    solveManifolds(manifolds, (m) => recordContacts(m, owners, contactLog));
+  } else {
+    solveManifolds(manifolds);
+  }
   bounceElastically(gasManifolds);
 
   for (const a of particleActors) a.syncBack();

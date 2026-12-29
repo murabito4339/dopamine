@@ -38,8 +38,8 @@ export interface ForceLaw {
   isCoupled?: boolean;
   /** 熱の出入りを含むので、エネルギーの収支を Subsystem の energyFlows で数える力か */
   isAccountedElsewhere?: boolean;
-  /** potential が気体の内部エネルギーかどうか */
-  isThermal?: boolean;
+  /** potential が、気体の内部エネルギーか、物体の熱かどうか */
+  thermal?: 'gas' | 'body';
   /** potential が弾性エネルギーかどうか */
   isElastic?: boolean;
   /** 保存力に加えて減衰などの散逸を含むか */

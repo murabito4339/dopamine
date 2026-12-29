@@ -5,12 +5,13 @@ import {
   chamberVolumes,
   describeCycle,
   GAS_CONSTANT,
+  heatRatio,
   isCyclePossible,
   isInsulated,
   pistonsOf,
   pressureOf,
 } from './cylinders';
-import type { Cylinder, GasChamber, WorldState } from './types';
+import type { Cylinder, GasChamber, HeatEnd, WorldState } from './types';
 
 /** 部屋ごとの、状態方程式と、いまの変化で成り立つ式 (LaTeX) */
 
@@ -32,7 +33,16 @@ function formatScientific(value: number): string {
 /** いま一定に保たれている量。なければ null */
 function describeProcess(world: WorldState, c: Cylinder, g: GasChamber, k: number): string | null {
   const i = chamberNumber(world, c, k);
-  const adiabatic = `p_{${i}} V_{${i}}^{${g.freedom + 2}/${g.freedom}} = \\text{const.}`;
+  const isHere = (end: HeatEnd) => !('bodyId' in end) && end.cylinderId === c.id && end.chamber === k;
+  const isLinked =
+    world.gasPipes.some((pipe) => pipe.isOpen && [pipe.a, pipe.b].some(isHere)) ||
+    world.heatLinks.some((link) => [link.a, link.b].some(isHere));
+  // 気体や熱が行き来しているあいだは、一定に保たれる量がない
+  if (isLinked && !c.cycle) return null;
+  const gamma = Number.isInteger(g.freedom)
+    ? `${g.freedom + 2}/${g.freedom}`
+    : heatRatio(g).toFixed(2);
+  const adiabatic = `p_{${i}} V_{${i}}^{${gamma}} = \\text{const.}`;
   const isothermal = `p_{${i}} V_{${i}} = \\text{const.}`;
   if (c.cycle) {
     const stage = isCyclePossible(c.cycle, g) ? describeCycle(c.cycle, g).stages[c.cycle.stage] : null;
@@ -59,6 +69,9 @@ export function cylinderEquations(world: WorldState): CylinderEquation[] {
       const v = formatScientific(volumes[k]);
       const process = describeProcess(world, c, g, k);
       const num = (x: number) => (Math.abs(x) < 0.05 ? '0' : x.toFixed(1));
+      const signed = (x: number) => (x < -0.05 ? `(${num(x)})` : num(x));
+      // 管を通って、気体と一緒に入ったエネルギー
+      const hasInflow = Math.abs(g.inflow ?? 0) >= 0.05;
       return [
         entry(
           '状態方程式',
@@ -66,7 +79,7 @@ export function cylinderEquations(world: WorldState): CylinderEquation[] {
         ),
         entry(
           '熱力学第 1 法則',
-          `\\Delta U = Q - W:\\; ${num(energyChange(g))} = ${num(g.heatIn - g.heatOut)} - ${g.work < -0.05 ? `(${num(g.work)})` : num(g.work)}`
+          `\\Delta U = Q - W${hasInflow ? ' + E_{\\text{in}}' : ''}:\\; ${num(energyChange(g))} = ${num(g.heatIn - g.heatOut)} - ${signed(g.work)}${hasInflow ? ` + ${signed(g.inflow!)}` : ''}`
         ),
         ...(process ? [entry('いまの変化', process)] : []),
       ];

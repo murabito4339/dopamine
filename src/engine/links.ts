@@ -1,5 +1,6 @@
 import { allSliders, detachPiston, findCylinderOf, settlePistons } from './cylinders';
 import type {
+  HeatEnd,
   LinkEnds,
   Particle,
   Pulley,
@@ -169,6 +170,8 @@ export function removeEntity(world: WorldState, kind: EntityKind, id: string): v
     );
   } else {
     detachPiston(world, id);
+    const isOnBody = (end: HeatEnd) => 'bodyId' in end && end.bodyId === id;
+    world.heatLinks = world.heatLinks.filter(({ a, b }) => !isOnBody(a) && !isOnBody(b));
     world.bodies = world.bodies.filter((b) => b.id !== id);
     world.hinges = world.hinges.filter((h) => h.bodyAId !== id && h.bodyBId !== id);
     world.gears = world.gears.filter((g) => g.bodyAId !== id && g.bodyBId !== id);

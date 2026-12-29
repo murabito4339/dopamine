@@ -7,8 +7,10 @@ import {
   pistonsOf,
   positionOn,
   pressuresOf,
+  ROOM_TEMPERATURE,
   thicknessOf,
 } from '../cylinders';
+import { bodyHeatCapacity } from '../heat';
 import type { Cylinder, RigidBody } from '../types';
 import { formatNum, type ForceContext, type ForceLaw } from './core';
 
@@ -49,7 +51,7 @@ const gasPressure: ForceLaw = {
   label: '気体の圧力',
   isActive: hasCylinder,
   isAccountedElsewhere: true,
-  isThermal: true,
+  thermal: 'gas',
   apply(ctx, out) {
     pushPistons(ctx, out, (c, _, i, p) => (p[i] - (touchesOutside(c, i) ? 0 : p[i + 1])) * c.area);
   },
@@ -101,6 +103,22 @@ export function effectiveDamping(c: Cylinder, piston: RigidBody, dt?: number): n
   return dt ? Math.min(c.damping, (0.5 * piston.mass) / dt) : c.damping;
 }
 
+/** 物体の熱。力は及ぼさず、エネルギーの合計に加わるだけ */
+const bodyHeat: ForceLaw = {
+  id: 'body-heat',
+  label: '物体の熱',
+  isActive: ({ world }) => world.bodies.some((b) => b.heat),
+  isAccountedElsewhere: true,
+  thermal: 'body',
+  apply() {},
+  potential: ({ world }) =>
+    world.bodies.reduce(
+      (sum, b) => sum + (b.heat ? bodyHeatCapacity(b) * (b.heat.temperature - ROOM_TEMPERATURE) : 0),
+      0
+    ),
+  describe() {},
+};
+
 const pistonDrag: ForceLaw = {
   id: 'piston-drag',
   label: 'ピストンの抵抗',
@@ -122,4 +140,9 @@ const pistonDrag: ForceLaw = {
 /** 0.01 のような小さい面積を、有効数字を落とさずに書く */
 const formatArea = (area: number) => String(Number(area.toPrecision(3)));
 
-export const THERMODYNAMIC_LAWS: readonly ForceLaw[] = [gasPressure, atmosphere, pistonDrag];
+export const THERMODYNAMIC_LAWS: readonly ForceLaw[] = [
+  gasPressure,
+  atmosphere,
+  pistonDrag,
+  bodyHeat,
+];

@@ -81,11 +81,14 @@ export function CylinderPanel({
             <Row label="気体に入った熱" value={formatJoule(g.heatIn)} unit="J" />
             <Row label="気体から出た熱" value={formatJoule(g.heatOut)} unit="J" />
             <Row label="気体がした仕事 W" value={formatJoule(g.work)} unit="J" />
+            {g.inflow !== undefined && (
+              <Row label="管から気体と一緒に入ったエネルギー" value={formatJoule(g.inflow)} unit="J" />
+            )}
             <Row label="内部エネルギーの変化 ΔU" value={formatJoule(energyChange(g))} unit="J" />
           </tbody>
         </table>
         <p className="text-[11px] leading-relaxed text-ink-soft">
-          始めからの合計です。入った熱 − 出た熱 − 仕事 が ΔU になります（熱力学第 1 法則）。
+          始めからの合計です。入った熱 − 出た熱 − 仕事{g.inflow !== undefined && ' + 管から入った分'} が ΔU になります（熱力学第 1 法則）。
         </p>
         {(c.cycle || g.bath?.coolingTemperature !== undefined) && <LapTable lap={lap} c={c} g={g} />}
       </Section>

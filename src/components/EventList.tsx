@@ -103,7 +103,7 @@ function EventFields({
           {action.kind === 'split' && (
             <SplitFields world={world} action={action} onMutate={onMutate} />
           )}
-          {action.kind === 'heater' && (
+          {(action.kind === 'heater' || action.kind === 'body-heater') && (
             <NumberField
               label="ヒーターの強さ (W)。負なら冷やす"
               value={action.power}

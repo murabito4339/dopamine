@@ -16,7 +16,7 @@ import { worldToScreen, type Camera } from './camera';
 import { drawArrow, drawHaloText, drawSurfaceHatch, INK, LABEL_FONT, mixColors, PAPER, strokePath } from './sketch';
 
 /** 気体の色。温度が高いほど赤く、低いほど青い */
-function temperatureColor(temperature: number): string {
+export function temperatureColor(temperature: number): string {
   const heat = Math.log2(temperature / ROOM_TEMPERATURE);
   return heat >= 0
     ? mixColors(INKS.silver, INKS.positive, heat * 1.2)

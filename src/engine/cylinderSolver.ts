@@ -12,6 +12,7 @@ import {
   type CycleStage,
 } from './cylinders';
 import { effectiveDamping } from './forces/thermodynamics';
+import { flowThroughPipes } from './gasPipes';
 import type { EnergyFlow, SolidWall, Subsystem } from './subsystems';
 import type { Cylinder, GasChamber, RigidBody, WorldState } from './types';
 
@@ -25,7 +26,7 @@ export class CylinderSolver implements Subsystem {
 
   constructor(
     private readonly world: WorldState,
-    dt: number
+    private readonly dt: number
   ) {
     this.units = world.cylinders.map((c) => new CylinderUnit(c, pistonsOf(world, c), dt));
   }
@@ -40,6 +41,7 @@ export class CylinderSolver implements Subsystem {
 
   finish(): void {
     for (const unit of this.units) unit.finish();
+    flowThroughPipes(this.world, this.dt);
   }
 
   energyFlows(): EnergyFlow[] {

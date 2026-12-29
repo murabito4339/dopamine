@@ -1,7 +1,9 @@
 import { CircuitSolver } from './circuits';
+import type { ContactRecord } from './collision';
 import { CylinderSolver } from './cylinderSolver';
 import type { ForceBuffer } from './forces';
 import { GasSolver } from './gasSolver';
+import { HeatSolver } from './heatSolver';
 import type { EntityIndex } from './links';
 import { NetworkSolver } from './networkSolver';
 import type { ForceProbe } from './probe';
@@ -14,6 +16,8 @@ import type { WallLine, WorldState } from './types';
 export interface Subsystem {
   /** 剛体がぶつかる壁。動く壁もあるので、サブステップごとに読む */
   solidWalls?(): SolidWall[];
+  /** 触れた物どうしの力積を、サブステップごとに受け取る入れ物 */
+  contactLog?: ContactRecord[];
   /** 1. ほかの力 forces が決まった後、物体を動かす前。isCoupled の力の大きさを決める */
   beforeKick?(forces: ForceBuffer, time: number): void;
   /** 2. 物体を動かして棒や紐の拘束を解いた後、衝突の前 */
@@ -50,6 +54,9 @@ export function createSubsystems(
     out.push(new NetworkSolver(world, entities, invInertias, subDt));
   }
   if (world.cylinders.length > 0) out.push(new CylinderSolver(world, subDt));
+  if (world.heatLinks.length > 0 || world.bodies.some((b) => b.heat)) {
+    out.push(new HeatSolver(world, subDt));
+  }
   if (world.gasBoxes.length > 0) out.push(new GasSolver(world, subDt));
   return out;
 }

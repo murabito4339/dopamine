@@ -122,8 +122,9 @@ export default function App() {
     }));
     recorder.reset(worldRef.current);
     setSelection(null);
-    // 気体は、分布や p–V 図を見るためのもの
-    if (worldRef.current.gasBoxes.length + worldRef.current.cylinders.length > 0) setRightTab('analysis');
+    // 気体や熱は、分布・p–V 図・温度の変化を見るためのもの
+    const { gasBoxes, cylinders, bodies } = worldRef.current;
+    if (gasBoxes.length + cylinders.length > 0 || bodies.some((b) => b.heat)) setRightTab('analysis');
     setEnergyHistory([]);
     syncAnalysis(false);
   };
@@ -183,6 +184,10 @@ export default function App() {
       removeGasBox(world, sel.id);
     } else if (sel.kind === 'cylinder') {
       removeCylinder(world, sel.id, (bodyId) => removeEntity(world, 'body', bodyId));
+    } else if (sel.kind === 'pipe') {
+      world.gasPipes = world.gasPipes.filter((p) => p.id !== sel.id);
+    } else if (sel.kind === 'heat-link') {
+      world.heatLinks = world.heatLinks.filter((l) => l.id !== sel.id);
     } else if (sel.kind === 'thruster') {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
     }
@@ -291,6 +296,8 @@ export default function App() {
                   sel?.kind === 'gear' ||
                   sel?.kind === 'gas-box' ||
                   sel?.kind === 'cylinder' ||
+                  sel?.kind === 'pipe' ||
+                  sel?.kind === 'heat-link' ||
                   sel?.kind === 'circuit' ||
                   sel?.kind === 'circuit-part' ||
                   sel?.kind === 'field-region';

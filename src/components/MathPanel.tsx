@@ -63,7 +63,8 @@ export function MathPanel({
     { label: 'うち回転', value: analysis.rotationalEnergy },
     { label: 'うち弾性', value: analysis.elasticEnergy },
     { label: 'うち気体の内部エネルギー', value: analysis.internalEnergy },
-  ].filter((d) => d.value > 1e-4);
+    { label: 'うち物体の熱（300 K が 0）', value: analysis.bodyHeat ?? 0 },
+  ].filter((d) => Math.abs(d.value) > 1e-4);
 
   return (
     <div className="text-xs">
@@ -78,6 +79,7 @@ export function MathPanel({
                     {s.symbol}
                   </span>
                   {s.label}
+                  {s.key === 'V' && (analysis.internalEnergy > 0 || analysis.bodyHeat !== null) && '・熱'}
                 </th>
                 <td className="py-1 text-right">{values[s.key].toFixed(2)} J</td>
               </tr>
@@ -95,10 +97,12 @@ export function MathPanel({
         )}
         <p className="text-[11px] leading-relaxed text-ink-soft">
           {analysis.hasNonConservativeForces
-            ? analysis.internalEnergy > 0
+            ? analysis.internalEnergy > 0 || analysis.bodyHeat !== null
               ? '熱や仕事の出入りがあるため、合計 E は一定になりません。'
               : '摩擦・抵抗・駆動などがあるため、合計 E は一定になりません。'
-            : 'エネルギーを減らす力がないため、合計 E は一定に保たれます。'}
+            : analysis.bodyHeat !== null
+              ? '摩擦や衝突で減った分も、温度を考える物体の熱として合計 E に入ります。'
+              : 'エネルギーを減らす力がないため、合計 E は一定に保たれます。'}
         </p>
       </Section>
 

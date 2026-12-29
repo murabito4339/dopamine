@@ -49,7 +49,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | ファイル名 | 英小文字とハイフン。**目次にはファイル名の順に並ぶ**ので、頭に番号を付ける（10 番台が力学、20 番台が電磁気学、30 番台が熱・統計、40 番台が座標系） |
 | `field` | 目次の大見出し。`力学` / `電磁気学` / `熱・統計` / `座標系` のどれか |
-| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `枝分かれのある回路` / `気体` / `気体の圧力と状態変化` / `熱機関` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
+| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `枝分かれのある回路` / `気体` / `気体の圧力と状態変化` / `熱機関` / `コックでつないだ気体` / `熱量と熱の移動` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
 | `presets` | プリセットの配列。この順に並ぶ |
 
 `presets` の 1 件ごとに書くもの:
@@ -103,6 +103,10 @@ function pendulumLengths(): WorldState {
 | `wires(id, [x, y], [x, y], …)` | 点を順に結ぶ導線の**配列**。`...wires(…)` と書いて加える |
 | `cylinder(id, x, y, { … })` | ピストンの付いた筒。(x, y) は**底の中心**。`{ cylinder, piston }` を返す |
 | `withCycle(筒とピストン, { kind, high, low, … })` | 決まった順に状態を変えるサイクルを付ける |
+| `vessel(id, x, y, { … })` | ピストンのない、体積の変わらない容器。(x, y) は**端の中心**で、標準は右向き |
+| `pipe(id, [筒の id, 部屋], [筒の id, 部屋], { … })` | コックの付いた管。始めは閉じている |
+| `createBodyHeat({ … })` | 剛体の温度と熱。剛体の `heat` に書く |
+| `heatLink(id, 端, 端, 熱の通しやすさ)` | 熱の通り道。端は、剛体の id か `[筒の id, 部屋]` |
 | `rotatingFrame(omega, 慣性系から見るか = false)` | 回転系の設定 |
 | `distance(a, b)` | 2 点の距離 |
 | `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
@@ -456,7 +460,8 @@ world({
 - `remove` の `targetKind` は `'rope'` `'rod'` `'spring'` `'pulley'` `'hinge'` `'slider'` `'wall'`。
 - スイッチは `{ kind: 'switch', circuitId, closed }`。`circuitId` には、1 つの輪の回路の id か、部品のスイッチの id を書く。
 - コンデンサーの極板は `{ kind: 'plates', partId, separation }`。`separation` 倍の間隔まで、`separationSpeed` の速さで動く。
-- シリンダーのヒーターは `{ kind: 'heater', cylinderId, chamber, power }`。`chamber` は底から数えた部屋の番号（0 から）、`power` は W で、0 なら切る。
+- シリンダーのヒーターは `{ kind: 'heater', cylinderId, chamber, power }`。`chamber` は底から数えた部屋の番号（0 から）、`power` は W で、0 なら切る。剛体の中のヒーターは `{ kind: 'body-heater', targetId, power }`。
+- コックは `{ kind: 'valve', pipeId, isOpen }`。
 - 固定した剛体を動けるようにするのは `{ kind: 'release', targetId }`。
 - 分けられるのは、質点と動ける長方形の剛体。長方形は縦に切れ、`ratio` は右側の割合になる。
 
@@ -542,6 +547,50 @@ world({
 
 `kind` は `'rectangle'`（定積・定圧）、`'triangle'`（定積・直線・定圧）、`'carnot'`、`'stirling'`（等温・定積）、`'otto'`（断熱・定積）。体積の範囲が狭すぎると、`carnot` と `otto` は 1 周できずに止まる。
 
+### コックでつないだ気体
+
+部屋は、底から数えた番号（0 から）で書く。`cylinder` の筒も `vessel` の容器も、同じようにつなげる。
+
+```ts example
+world({
+  cylinders: [
+    vessel('c1', -1.7, 0, { length: 1, pressure: 3e5, gas: { temperature: 400 } }),
+    vessel('c2', 0.5, 0, { length: 1.2, pressure: 0 }), // 0 なら真空
+  ],
+  gasPipes: [pipe('p1', ['c1', 0], ['c2', 0])],
+  events: [{ id: 'open', trigger: { kind: 'time', time: 2 }, action: { kind: 'valve', pipeId: 'p1', isOpen: true } }],
+})
+```
+
+`pipe` には、`isOpen`、気体の通りやすさ `conductance` (mol/(s·Pa)、標準は 2e-6)、温度がならされる速さ `mixingRate` (1/s、標準は 1) を書ける。温度を別々に保つ容器では、`mixingRate` を 0 にする。`withCycle` を付けた気体とは、行き来しない。
+
+### 物体の温度と熱
+
+剛体に `heat` を書くと、温度を持つ。摩擦や衝突で減ったエネルギーで温まり、触れた剛体どうしで熱が移る。質点は温度を持たない。
+
+```ts example
+world({
+  bodies: [
+    // 滑って止まる鉛。比熱 (J/(kg·K)) を書かなければ、鉄の 450
+    body('b1', { kind: 'rect', width: 0.7, height: 0.5 }, -2.4, -0.21, {
+      mass: 2,
+      vx: 6,
+      restitution: 0,
+      heat: createBodyHeat({ temperature: 300, specificHeat: 130 }),
+    }),
+    // 温度の変わらない熱源
+    body('b2', { kind: 'rect', width: 0.6, height: 0.6 }, 0, 1.2, {
+      motionType: 'static',
+      heat: createBodyHeat({ temperature: 400, isReservoir: true }),
+    }),
+    floorBody(-0.6, 14, 0.5),
+  ],
+  heatLinks: [heatLink('h1', 'b2', 'b1', 5)], // W/K
+})
+```
+
+`createBodyHeat` には、ほかに `conductance`（触れた所の熱の通しやすさ、W/K。0 なら触れても移らない）、`heaterPower` (W)、`surroundings: { temperature, conductance }`（まわりへ逃げる熱）を書ける。動かないように固定した剛体も、`mass` × 比熱の熱容量を持つ。鉛 1 kg を 1 K 温めるのに 130 J 要るので、摩擦で上がる温度は、ふつう 1 K より小さい。
+
 ### 気体の箱（粒子）
 
 箱を作ってから、`addGasParticles(ワールド, 箱, 個数, 温度 kT)` で粒子を詰める。粒子は同じ速さで始まり、箱の中ではいつも弾性衝突する。
@@ -558,7 +607,7 @@ world({
 })()
 ```
 
-気体の箱やシリンダーのあるプリセットを開くと、「解析」タブが自動で開く。
+気体の箱やシリンダー、温度を考える剛体のあるプリセットを開くと、「解析」タブが自動で開く。
 
 ## 設定（`settings`）
 

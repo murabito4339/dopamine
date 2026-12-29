@@ -38,6 +38,7 @@ import { addEvent, EventList } from './EventList';
 import { FieldRegionEditor } from './FieldRegionEditor';
 import { CylinderEditor } from './CylinderEditor';
 import { GasBoxEditor } from './GasBoxEditor';
+import { BodyHeatFields, HeatLinkEditor, PipeEditor } from './HeatEditor';
 import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
 
 interface InspectorProps {
@@ -184,6 +185,12 @@ export function Inspector({
     selection?.kind === 'cylinder'
       ? world.cylinders.find((c) => c.id === selection.id) ?? null
       : null;
+  const pipe =
+    selection?.kind === 'pipe' ? world.gasPipes.find((p) => p.id === selection.id) ?? null : null;
+  const heatLink =
+    selection?.kind === 'heat-link'
+      ? world.heatLinks.find((l) => l.id === selection.id) ?? null
+      : null;
   const circuit =
     selection?.kind === 'circuit'
       ? world.circuits.find((c) => c.id === selection.id) ?? null
@@ -226,6 +233,11 @@ export function Inspector({
               closed: !(circuit ?? (part as PartOf<'switch'>)).closed,
             },
           }
+        : pipe
+          ? {
+              label: pipe.isOpen ? 'あとで閉じる' : 'あとで開く',
+              action: { kind: 'valve', pipeId: pipe.id, isOpen: !pipe.isOpen },
+            }
         : body && isHeld(world, body.id)
           ? { label: 'あとで固定を外す', action: { kind: 'release', targetId: body.id } }
           : (particle && !particle.gasBoxId) || body
@@ -351,6 +363,8 @@ export function Inspector({
     gear ||
     gasBox ||
     cylinder ||
+    pipe ||
+    heatLink ||
     circuit ||
     part ||
     region ||
@@ -376,8 +390,14 @@ export function Inspector({
     ? '気体の箱'
     : cylinder
     ? cylinder.isClosed
-      ? '仕切りのある容器'
+      ? cylinder.chambers.length > 1
+        ? '仕切りのある容器'
+        : '容器'
       : 'シリンダー'
+    : pipe
+    ? '管とコック'
+    : heatLink
+    ? '熱の通り道'
     : circuit
     ? '回路'
     : part
@@ -643,7 +663,7 @@ export function Inspector({
                 value={body.mass}
                 step={0.2}
                 min={0.1}
-                disabled={body.motionType !== 'dynamic'}
+                disabled={body.motionType !== 'dynamic' && !body.heat}
                 onChange={(v) => {
                   body.mass = Math.max(0.1, v);
                   onMutateWorld();
@@ -823,6 +843,13 @@ export function Inspector({
                 }}
               />
             </div>
+
+            <BodyHeatFields
+              world={world}
+              body={body}
+              onMutate={onMutateWorld}
+              onSchedule={schedule}
+            />
 
             {connectedLinks}
           </div>
@@ -1233,6 +1260,8 @@ export function Inspector({
             onSchedule={schedule}
           />
         )}
+        {pipe && <PipeEditor world={world} pipe={pipe} onMutate={onMutateWorld} />}
+        {heatLink && <HeatLinkEditor world={world} link={heatLink} onMutate={onMutateWorld} />}
         {circuit && (
           <CircuitEditor
             world={world}

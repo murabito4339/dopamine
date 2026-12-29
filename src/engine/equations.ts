@@ -4,6 +4,7 @@ import { conductorCoupling } from './conductors';
 import { getParticlePhysicalRadius } from './collision';
 import { cylinderEquations } from './cylinderEquations';
 import { allSliders } from './cylinders';
+import { heatEquations } from './heat';
 import {
   anchorSubscript,
   FORCE_LAWS,
@@ -37,6 +38,8 @@ export interface WorldAnalysis {
   elasticEnergy: number;
   /** 位置エネルギーのうち、気体の内部エネルギーの分 */
   internalEnergy: number;
+  /** 位置エネルギーのうち、物体の熱の分。温度を考える物体がなければ null */
+  bodyHeat: number | null;
   totalEnergy: number;
   hasNonConservativeForces: boolean;
   equations: EquationEntry[];
@@ -180,7 +183,11 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     hinges.some((h) => h.motorEnabled || h.limitEnabled) ||
     world.sliders.some((sl) => sl.limitEnabled) ||
     hasBreakableLinks(world) ||
-    bodies.some((b) => b.motionType === 'kinematic') ||
+    bodies.some(
+      (b) =>
+        b.motionType === 'kinematic' ||
+        (b.heat && (b.heat.isReservoir || b.heat.surroundings || b.heat.heaterPower !== 0))
+    ) ||
     walls.some((w) => w.friction > 0) ||
     curves.some((c) => c.friction > 0) ||
     world.gasBoxes.some((b) => b.wallTemperature !== undefined || b.width !== b.targetWidth);
@@ -316,14 +323,31 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     latex: eq.latex,
   }));
 
+  // 7. 物体の温度の式
+  const heatEqs: EquationEntry[] = heatEquations(world).map(({ body, latex }) => ({
+    id: body.id,
+    kind: 'body',
+    label: `剛体 B${body.label} の熱`,
+    color: body.color,
+    latex,
+  }));
+
   return {
     kineticEnergy: totals.kinetic,
     rotationalEnergy: totals.rotational,
     potentialEnergy: totals.potential,
     elasticEnergy: totals.elastic,
     internalEnergy: totals.internal,
+    bodyHeat: bodies.some((b) => b.heat) ? totals.bodyHeat : null,
     totalEnergy: totals.energy,
     hasNonConservativeForces,
-    equations: [...cylinderEqs, ...particleEqs, ...bodyEqs, ...circuitEqs, ...networkEqs],
+    equations: [
+      ...cylinderEqs,
+      ...heatEqs,
+      ...particleEqs,
+      ...bodyEqs,
+      ...circuitEqs,
+      ...networkEqs,
+    ],
   };
 }

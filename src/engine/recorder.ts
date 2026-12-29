@@ -3,6 +3,7 @@ import { CylinderMonitor } from './cylinderMonitor';
 import { fireDueEvents, secondsToNextEvent } from './events';
 import type { ForceContext } from './forces';
 import { GasMonitor } from './gasMonitor';
+import { HeatMonitor } from './heatMonitor';
 import { EntityIndex } from './links';
 import { exchangesEnergy, FORCE_CAUSES, ForceProbe, type ForceReading } from './probe';
 import { MAX_FRAME_SECONDS, stepPhysics } from './solver';
@@ -49,6 +50,7 @@ export class RunRecorder {
   readonly gas = new GasMonitor();
   readonly circuits = new CircuitMonitor();
   readonly cylinders = new CylinderMonitor();
+  readonly heat = new HeatMonitor();
   private readonly probe = new ForceProbe();
   private start: WorldTotals;
   private latest: WorldTotals;
@@ -73,6 +75,7 @@ export class RunRecorder {
     this.gas.reset();
     this.circuits.reset();
     this.cylinders.reset();
+    this.heat.reset();
     this.rebase(world);
   }
 
@@ -159,6 +162,7 @@ export class RunRecorder {
     this.gas.record(world, probe, dt);
     this.circuits.record(world);
     this.cylinders.record(world);
+    this.heat.record(world);
 
     const ctx = contextOf(world);
     for (const key of QUANTITY_KEYS) {
@@ -198,7 +202,11 @@ export class RunRecorder {
       const limit = Math.max(this.scale[key] * CONSERVED_TOLERANCE, 1e-6);
 
       const causes = this.byCause.map((c, i) => ({ label: FORCE_CAUSES[i].label, amount: c[key] }));
-      for (const [label, changes] of this.byLabel) causes.push({ label, amount: changes[key] });
+      for (const [label, changes] of this.byLabel) {
+        const same = causes.find((c) => c.label === label);
+        if (same) same.amount += changes[key];
+        else causes.push({ label, amount: changes[key] });
+      }
       causes.push({ label: '手で動かした・設定を変えた', amount: this.byHand[key] });
       const explained = causes.reduce((sum, c) => sum + c.amount, 0);
       causes.push({ label: '計算の誤差', amount: now - start - explained });
@@ -221,7 +229,10 @@ export class RunRecorder {
     scale.energy = Math.max(
       scale.energy,
       latest.kinetic,
-      Math.abs(latest.potential - start.potential)
+      Math.abs(latest.potential - start.potential),
+      // 気体の仕事のように、位置エネルギーの中で移り変わる分も、大きさの目安に入れる
+      Math.abs(latest.internal - start.internal),
+      Math.abs(latest.bodyHeat - start.bodyHeat)
     );
     scale.momentumX = scale.momentumY = Math.max(scale.momentumX, latest.momentumScale);
     scale.angularMomentum = Math.max(scale.angularMomentum, latest.angularScale);

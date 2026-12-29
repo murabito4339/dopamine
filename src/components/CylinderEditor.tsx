@@ -90,7 +90,7 @@ export function CylinderEditor({
       {canCycle && <CycleFields world={world} c={c} g={g} edit={edit} />}
 
       <div className="subsection space-y-2.5">
-        <h3 className="font-bold">筒とピストン</h3>
+        <h3 className="font-bold">{pistons.length > 0 ? '筒とピストン' : '形'}</h3>
         <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
           <NumberField
             label="断面積 S (cm²)"
@@ -129,13 +129,15 @@ export function CylinderEditor({
               })
             }
           />
-          <NumberField
-            label="動きを鎮める抵抗 (N·s/m)"
-            value={c.damping}
-            step={20}
-            min={0}
-            onChange={(v) => edit(() => (c.damping = Math.max(0, v)))}
-          />
+          {pistons.length > 0 && (
+            <NumberField
+              label="動きを鎮める抵抗 (N·s/m)"
+              value={c.damping}
+              step={20}
+              min={0}
+              onChange={(v) => edit(() => (c.damping = Math.max(0, v)))}
+            />
+          )}
           {c.chambers.length > 1 && (
             <NumberField
               label="ピストンの熱の通しやすさ (W/K)"
@@ -153,7 +155,8 @@ export function CylinderEditor({
           </>
         )}
         <p className="text-[11px] leading-relaxed text-ink-soft">
-          力と体積は断面積で決まり、図の幅とは関係しません。質量や、固定するかどうかは、ピストンをクリックして変えます。
+          力と体積は断面積で決まり、図の幅とは関係しません。
+          {pistons.length > 0 && '質量や、固定するかどうかは、ピストンをクリックして変えます。'}
         </p>
       </div>
     </div>
@@ -229,6 +232,11 @@ function ChamberFields({
         value={String(g.freedom) as '3' | '5'}
         onChange={(v) => edit(() => (g.freedom = v === '3' ? 3 : 5))}
       />
+      {!Number.isInteger(g.freedom) && (
+        <p className="text-[11px] text-ink-soft">
+          2 種類の気体が混ざっています（自由度の平均 {g.freedom.toFixed(2)}）。
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
         <NumberField
           label="物質量 n (mol)"

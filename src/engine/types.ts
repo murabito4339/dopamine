@@ -64,6 +64,28 @@ export interface RigidBody {
   color: string;
   kinematic: KinematicMotion;
   trail: TrailPoint[];
+  /** 温度と熱。省略時は温度を考えず、摩擦や衝突で失われたエネルギーはどこにも残さない */
+  heat?: BodyHeat;
+}
+
+/** 物体の温度と熱 */
+export interface BodyHeat {
+  /** 温度 (K)（計算が自動で更新する） */
+  temperature: number;
+  /** 比熱 (J/(kg·K)) */
+  specificHeat: number;
+  /** 触れた物体への、熱の通しやすさ (W/K) */
+  conductance: number;
+  /** 中のヒーターが 1 秒に加える熱 (W)。負なら冷やす */
+  heaterPower: number;
+  /** 温度の変わらない、大きな熱源とみなすか */
+  isReservoir?: boolean;
+  /** まわりの空気など。省略時は、まわりへ熱が逃げない */
+  surroundings?: { temperature: number; conductance: number };
+  /** 始めからの合計: 摩擦と衝突で受け取った熱・ほかから入った熱・出た熱 (J)（計算が自動で更新する） */
+  contactHeat: number;
+  heatIn: number;
+  heatOut: number;
 }
 
 /**
@@ -257,8 +279,8 @@ export interface GasChamber {
   amount: number;
   /** 絶対温度 (K)（計算が自動で更新する） */
   temperature: number;
-  /** 分子の自由度。単原子分子は 3、二原子分子は 5。内部エネルギーは (freedom/2) nRT */
-  freedom: 3 | 5;
+  /** 分子の自由度。単原子分子は 3、二原子分子は 5、混ざった気体は物質量で重みを付けた平均。内部エネルギーは (freedom/2) nRT */
+  freedom: number;
   /** ヒーターが 1 秒に加える熱 (W)。負なら冷やす */
   heaterPower: number;
   /** 触れている熱源。省略時は熱を通さない（断熱） */
@@ -270,6 +292,42 @@ export interface GasChamber {
   heatOut: number;
   work: number;
   /** いま気体に入っている熱 (W)（計算が自動で更新する） */
+  heatRate: number;
+  /** 管を通って気体と一緒に入った、差し引きのエネルギー (J)（計算が自動で更新する）。省略時は 0 */
+  inflow?: number;
+}
+
+/** シリンダーの部屋。chamber は底から数えた番号 (0 から) */
+export interface ChamberRef {
+  cylinderId: string;
+  chamber: number;
+}
+
+/** 2 つの部屋をつなぐ、コックの付いた細い管。管の体積は考えない */
+export interface GasPipe {
+  id: string;
+  a: ChamberRef;
+  b: ChamberRef;
+  isOpen: boolean;
+  /** 圧力の差 1 Pa あたり、1 秒に流れる物質量 (mol/(s·Pa)) */
+  conductance: number;
+  /** つながった気体どうしの温度がならされる速さ (1/s) */
+  mixingRate: number;
+  /** いま a から b へ流れている物質量 (mol/s)（計算が自動で更新する） */
+  flowRate: number;
+}
+
+/** 熱の通り道の端。剛体か、シリンダーの部屋 */
+export type HeatEnd = { bodyId: string } | ChamberRef;
+
+/** 離れた物どうしのあいだで熱を伝える、銅線のようなもの。力は伝えない */
+export interface HeatLink {
+  id: string;
+  a: HeatEnd;
+  b: HeatEnd;
+  /** 温度の差 1 K あたり、1 秒に伝わる熱 (W/K)。棒なら、熱伝導率 × 断面積 ÷ 長さ */
+  conductance: number;
+  /** いま a から b へ伝わっている熱 (W)（計算が自動で更新する） */
   heatRate: number;
 }
 
@@ -480,6 +538,10 @@ export type EventAction =
   | { kind: 'plates'; partId: string; separation: number }
   /** シリンダーの部屋（底に近い順の番号）のヒーターを、power (W) にする */
   | { kind: 'heater'; cylinderId: string; chamber: number; power: number }
+  /** 剛体の中のヒーターを、power (W) にする */
+  | { kind: 'body-heater'; targetId: string; power: number }
+  /** 管のコックを開くか閉じる */
+  | { kind: 'valve'; pipeId: string; isOpen: boolean }
   /** 固定した剛体を、自由に動くようにする */
   | { kind: 'release'; targetId: string }
   /** 質点か長方形の剛体を 2 つに分ける */
@@ -565,6 +627,8 @@ export interface WorldState {
   curves: WallCurve[];
   gasBoxes: GasBox[];
   cylinders: Cylinder[];
+  gasPipes: GasPipe[];
+  heatLinks: HeatLink[];
   circuits: Circuit[];
   circuitParts: CircuitPart[];
   fieldRegions: FieldRegion[];

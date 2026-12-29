@@ -106,6 +106,7 @@ function finishLap(
   track.lapStart = { heatIn: g.heatIn, heatOut: g.heatOut, work: g.work, from: time };
 }
 
-/** 始めからの、内部エネルギーの変化。熱力学第 1 法則 ΔU = Q − W */
-export const energyChange = (g: GasChamber): number => g.heatIn - g.heatOut - g.work;
+/** 始めからの、内部エネルギーの変化。熱力学第 1 法則 ΔU = Q − W に、管から入った気体の分を足す */
+export const energyChange = (g: GasChamber): number =>
+  g.heatIn - g.heatOut - g.work + (g.inflow ?? 0);
 

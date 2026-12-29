@@ -6,6 +6,7 @@ import type { WorldState } from '../engine/types';
 import { FORCE_GROUPS, forceColor, formatForce, NET_FORCE_COLOR } from '../renderer/forceArrows';
 import { CylinderPanel } from './CylinderPanel';
 import { GasPanel, hasStatistics } from './GasPanel';
+import { HeatPanel } from './HeatPanel';
 import { PhasePlot } from './PhasePlot';
 import { CheckField, Section, Segmented } from './ui';
 
@@ -79,6 +80,7 @@ export function AnalysisPanel({
           onSelect={onSelectCylinder}
         />
       )}
+      <HeatPanel world={world} samples={recorder.heat.samples} />
       {hasStatistics(world) && (
         <GasPanel
           world={world}

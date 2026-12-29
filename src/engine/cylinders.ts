@@ -3,6 +3,7 @@ import type {
   Cylinder,
   GasChamber,
   GasCycle,
+  HeatEnd,
   RigidBody,
   Slider,
   Vec2,
@@ -215,6 +216,7 @@ export const balancedPressure = (c: Cylinder, mass: number, gravity: number): nu
 export function removeCylinder(world: WorldState, id: string, removeBody: (id: string) => void): void {
   const cylinder = world.cylinders.find((c) => c.id === id);
   world.cylinders = world.cylinders.filter((c) => c.id !== id);
+  renumberChambers(world, id, () => null);
   cylinder?.pistonIds.forEach(removeBody);
 }
 
@@ -231,14 +233,41 @@ export function detachPiston(world: WorldState, bodyId: string): void {
     if (capacity > 0) {
       below.temperature = (internalEnergy(below) + internalEnergy(above)) / capacity;
     }
-    // 種類の違う気体を混ぜたときは、量の多いほうの種類とみなす
-    if (above.amount > below.amount) below.freedom = above.freedom;
-    below.amount += above.amount;
+    // 種類の違う気体が混ざると、自由度は物質量で重みを付けた平均になる
+    const amount = below.amount + above.amount;
+    if (amount > 0) {
+      below.freedom = (below.freedom * below.amount + above.freedom * above.amount) / amount;
+    }
+    below.amount = amount;
     c.chambers.splice(i + 1, 1);
+    renumberChambers(world, c.id, (k) => (k > i ? k - 1 : k));
   } else {
     c.chambers.splice(i, 1);
+    renumberChambers(world, c.id, (k) => (k === i ? null : k));
   }
   forgetVolumes(c);
+}
+
+/** 部屋の番号が変わった。管と熱の通り道を付け直し、つなぐ相手のなくなったものを取り除く */
+function renumberChambers(
+  world: WorldState,
+  cylinderId: string,
+  renumber: (chamber: number) => number | null
+): void {
+  const isKept = (link: { a: HeatEnd; b: HeatEnd }): boolean => {
+    for (const end of [link.a, link.b]) {
+      if ('bodyId' in end || end.cylinderId !== cylinderId) continue;
+      const next = renumber(end.chamber);
+      if (next === null) return false;
+      end.chamber = next;
+    }
+    const { a, b } = link;
+    return (
+      'bodyId' in a || 'bodyId' in b || a.cylinderId !== b.cylinderId || a.chamber !== b.chamber
+    );
+  };
+  world.gasPipes = world.gasPipes.filter(isKept);
+  world.heatLinks = world.heatLinks.filter(isKept);
 }
 
 // --- 決まった順に状態を変えるサイクル ---

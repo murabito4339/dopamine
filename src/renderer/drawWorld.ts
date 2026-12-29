@@ -20,6 +20,7 @@ import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
 import { drawCircuits, type CurrentFlow } from './circuits';
 import { drawCylinders, type GasMotion } from './cylinders';
+import { bodyFill, drawBodyTemperatures, drawHeatLinks, drawPipes } from './heat';
 import { drawNetworks } from './networks';
 import {
   drawElectricLines,
@@ -82,6 +83,8 @@ export interface RenderOptions {
   selectedThrusterId?: string | null;
   selectedGasBoxId?: string | null;
   selectedCylinderId?: string | null;
+  selectedPipeId?: string | null;
+  selectedHeatLinkId?: string | null;
   selectedCircuitId?: string | null;
   selectedPartId?: string | null;
   selectedRegionId?: string | null;
@@ -467,9 +470,11 @@ function drawRigidBody(
   if (isStatic) {
     ctx.globalAlpha = 0.45;
     hatchShape(ctx, shape, bounds, body.color);
-  } else {
-    ctx.fillStyle = body.color;
-    ctx.globalAlpha = 0.2;
+  }
+  if (!isStatic || body.heat) {
+    const { color, alpha } = bodyFill(body);
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
     ctx.fill(shape);
   }
   ctx.globalAlpha = 1;
@@ -498,7 +503,8 @@ function drawRigidBody(
     ctx.fill();
   }
 
-  if (showLabels) {
+  // 温度を考える物体の名前は、温度と一緒に書く (drawBodyTemperatures)
+  if (showLabels && !body.heat) {
     ctx.fillStyle = INK;
     ctx.font = LABEL_FONT;
     ctx.textAlign = 'center';
@@ -677,6 +683,9 @@ export function drawWorld(
     height
   );
 
+  drawPipes(ctx, world, options.selectedPipeId, options.showLabels, view);
+  drawHeatLinks(ctx, world, options.selectedHeatLinkId, options.showLabels, view);
+
   // 3. 曲線台（ramp） & レール拘束（rail）
   for (const c of world.curves) {
     if (c.points.length < 2) continue;
@@ -769,6 +778,7 @@ export function drawWorld(
       toothedDiscs.get(b.id)
     );
   }
+  if (options.showLabels) drawBodyTemperatures(ctx, world, view);
   for (const sl of world.sliders) {
     // 溝に乗っている点
     const anchor = entities.anchor(sl.targetId, sl.targetLocal);

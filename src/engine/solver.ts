@@ -242,6 +242,8 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   // 回路・気体など、独自の状態を持つもの
   const subsystems = createSubsystems(world, entities, invInertias, subDt);
 
+  const contactLog = subsystems.find((s) => s.contactLog)?.contactLog;
+
   // 拘束を解く前の位置（拘束による速度変化の計算用）
   const predParticles = new Float64Array(particles.length * 2);
   const predBodies = new Float64Array(bodies.length * 3);
@@ -354,7 +356,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
       bodies.length > 0
         ? [...walls, ...subsystems.flatMap((s) => s.solidWalls?.() ?? [])]
         : walls;
-    resolveAllCollisions(world, solidWalls);
+    resolveAllCollisions(world, solidWalls, contactLog);
     probe?.captureVelocityChange(CONTACT);
 
     // 6. 回転ジョイント・スライダー・歯車 (joints.ts)

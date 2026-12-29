@@ -12,6 +12,8 @@ export interface WorldTotals {
   elastic: number;
   /** 位置エネルギーのうち、気体の内部エネルギーの分 */
   internal: number;
+  /** 位置エネルギーのうち、物体の熱の分（300 K を 0 とする） */
+  bodyHeat: number;
   energy: number;
   momentumX: number;
   momentumY: number;
@@ -56,12 +58,14 @@ export function measureTotals(ctx: ForceContext): WorldTotals {
   let potential = 0;
   let elastic = 0;
   let internal = 0;
+  let bodyHeat = 0;
   for (const law of FORCE_LAWS) {
     if (!law.potential || !law.isActive(ctx)) continue;
     const v = law.potential(ctx);
     potential += v;
     if (law.isElastic) elastic += v;
-    if (law.isThermal) internal += v;
+    if (law.thermal === 'gas') internal += v;
+    if (law.thermal === 'body') bodyHeat += v;
   }
 
   return {
@@ -70,6 +74,7 @@ export function measureTotals(ctx: ForceContext): WorldTotals {
     potential,
     elastic,
     internal,
+    bodyHeat,
     energy: kinetic + potential,
     momentumX,
     momentumY,

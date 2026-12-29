@@ -12,9 +12,12 @@ import {
 import { createFieldRegion } from './fields';
 import { createFieldSettings } from './fieldSettings';
 import { defaultSpec, type PartOf } from './networks';
+import { createPipe } from './gasPipes';
+import { createBodyHeat, createHeatLink } from './heat';
 import { hueInk, INKS } from './palette';
 import type {
   BodyShape,
+  ChamberRef,
   Circuit,
   CircuitPart,
   Conductor,
@@ -24,6 +27,9 @@ import type {
   GasBox,
   GasChamber,
   GasCycle,
+  GasPipe,
+  HeatEnd,
+  HeatLink,
   HingeJoint,
   Particle,
   PartKind,
@@ -48,6 +54,7 @@ export { pulleyPath } from './constraints';
 export { generateCurvePoints } from './curveUtils';
 export { createFieldSettings } from './fieldSettings';
 export { addGasParticles, createGasBox } from './gas';
+export { createBodyHeat };
 export { localToWorld } from './links';
 export { hueInk, INKS };
 
@@ -383,6 +390,55 @@ export function cylinder(
   });
   return { cylinder: made, piston };
 }
+
+/**
+ * ピストンのない、体積の変わらない容器。(x, y) は端の中心で、標準は右向き。
+ * pressure (Pa) は始めの圧力。0 なら真空。温度などは gas に書く
+ */
+export function vessel(
+  id: string,
+  x: number,
+  y: number,
+  {
+    pressure = ATMOSPHERE,
+    gas = {},
+    ...opt
+  }: Partial<Omit<Cylinder, 'chambers' | 'pistonIds'>> & {
+    pressure?: number;
+    gas?: Partial<GasChamber>;
+  } = {}
+): Cylinder {
+  const made = createCylinder(id, x, y, { angle: 0, length: 1, isClosed: true, ...opt });
+  const g = { ...createChamber(0), ...gas };
+  g.amount = gas.amount ?? (pressure * made.length * made.area) / (GAS_CONSTANT * g.temperature);
+  made.chambers = [g];
+  return made;
+}
+
+/** コックや熱の通り道の端。剛体の id か、[シリンダーの id, 底から数えた部屋の番号 (0 から)] */
+type HeatEndSpec = string | [cylinderId: string, chamber: number];
+
+const chamberRef = ([cylinderId, chamber]: [string, number]): ChamberRef => ({ cylinderId, chamber });
+
+/** 2 つの部屋をつなぐ、コックの付いた管。始めは閉じている */
+export const pipe = (
+  id: string,
+  a: [cylinderId: string, chamber: number],
+  b: [cylinderId: string, chamber: number],
+  opt: Partial<GasPipe> = {}
+): GasPipe => createPipe(id, chamberRef(a), chamberRef(b), opt);
+
+/** 熱の通り道。conductance は、温度の差 1 K あたり 1 秒に伝わる熱 (W/K)。つなぐ剛体には heat を付けておく */
+export const heatLink = (
+  id: string,
+  a: HeatEndSpec,
+  b: HeatEndSpec,
+  conductance: number
+): HeatLink => {
+  const end = (spec: HeatEndSpec): HeatEnd =>
+    typeof spec === 'string' ? { bodyId: spec } : chamberRef(spec);
+  return createHeatLink(id, end(a), end(b), conductance);
+};
 
 /** 決まった順に状態を変えるサイクルを付ける。体積は m³、圧力は Pa、温度は K */
 export function withCycle(

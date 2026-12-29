@@ -7,8 +7,8 @@
 
 物を置いて動かし、運動方程式と保存量を同時に見られる、教育用の 2 次元の物理サンドボックス。
 
-- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、回路（枝分かれ、過渡現象、交流、相互誘導、電球とダイオード）と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）、理想気体の状態変化と熱機関（ピストン、定積・定圧・等温・断熱、熱効率）。
-- **扱わない**: 電磁場そのものの時間変化（電磁波）、気体以外の物の温度と熱（回路の部品を含む）、管でつないだ気体の行き来、手書きの曲線。
+- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、回路（枝分かれ、過渡現象、交流、相互誘導、電球とダイオード）と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）、理想気体の状態変化と熱機関（ピストン、定積・定圧・等温・断熱、熱効率）、コックでつないだ気体の行き来、剛体の温度と熱（比熱、摩擦熱、熱伝導）。
+- **扱わない**: 電磁場そのものの時間変化（電磁波）、状態変化（融解・沸騰）と熱膨張、物体の中の温度のむら、質点の温度、回路のジュール熱で物体が温まること、手書きの曲線。
 - **動く場所**: GitHub Pages。サーバーを持たず、すべてブラウザの中で完結する。
 - **技術**: TypeScript（`strict`）、React、Vite、Tailwind CSS v4、Canvas 2D、KaTeX。
 
@@ -42,7 +42,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 |---|---|
 | `types.ts` | すべての要素の型 |
 | `solver.ts` | 1 フレームを進める手順。質点と壁・曲線の接触 |
-| `subsystems.ts` | 力学の外の仕組み（気体・シリンダー・回路）が、1 フレームの手順に加わる入口 |
+| `subsystems.ts` | 力学の外の仕組み（気体・シリンダー・物体の熱・回路）が、1 フレームの手順に加わる入口 |
 | `events.ts` | 途中で起こすこと。切る・スイッチ・極板・ヒーター・固定を外す・分裂 |
 | `worldFile.ts` | 空のワールドと、JSON の読み込み |
 | `forces/` | 力の法則。分野ごとに 1 ファイル |
@@ -53,6 +53,8 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `gas.ts`, `gasSolver.ts`, `gasMonitor.ts` | 気体の箱、壁とピストンの計算、その統計 |
 | `cylinders.ts` | ピストンの付いた筒。形・圧力・つり合い・ストッパーと、サイクルの過程 |
 | `cylinderSolver.ts`, `cylinderMonitor.ts`, `cylinderEquations.ts` | 筒の気体の熱と仕事の計算、p–V 図と 1 周ごとの記録、気体の式 |
+| `gasPipes.ts` | コックの付いた管。気体の流れと、管の通る位置 |
+| `heat.ts`, `heatSolver.ts`, `heatMonitor.ts` | 剛体の温度と熱の通り道、摩擦熱と熱伝導の計算、温度の記録 |
 | `fields.ts` | 区切った電場と磁場 |
 | `circuits.ts`, `circuitMonitor.ts` | 1 つの輪の回路、計器の読みの記録 |
 | `networks.ts`, `networkSolver.ts`, `networkEquations.ts` | 枝分かれのある回路の部品とつながり方、電流の計算と読み、キルヒホッフの法則の式 |
@@ -72,13 +74,14 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `renderer/drawWorld.ts` | 図の全体 |
 | `renderer/sketch.ts`, `mechanisms.ts`, `circuits.ts`, `networks.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、1 つの輪の回路図と導線、枝分かれのある回路、力の矢印、座標の変換 |
 | `renderer/cylinders.ts` | 筒・気体・熱源と、見た目だけの分子の動き |
+| `renderer/heat.ts` | 管とコック、熱の通り道、剛体の温度 |
 | `renderer/fieldLines.ts`, `fieldRegions.ts` | 電気力線・等電位線・磁力線、区切った場と ⊙⊗ の記号 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
 | `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次（見出しごとの開閉をブラウザに記憶する）、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
-| `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `CylinderPanel.tsx`, `PVChart.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
-| `components/Inspector.tsx`, `CylinderEditor.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |
+| `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `CylinderPanel.tsx`, `PVChart.tsx`, `HeatPanel.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
+| `components/Inspector.tsx`, `CylinderEditor.tsx`, `HeatEditor.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |
 | `components/ui.tsx`, `axis.ts` | 設定パネルの部品、グラフの目盛り |
 
 ## 4. 要素を足す場所
@@ -88,7 +91,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | 新しい力 | `forces/` の合う分野に `ForceLaw` を 1 つ書き、その分野の一覧に加える。力・位置エネルギー・数式の項・日本語の名前（`label`）を同じ場所で決める。`solver.ts` や `equations.ts` に個別の処理を書かない |
 | 速度に垂直で仕事をしない力 | 磁場やコリオリ力のように、`addGyration` で加える。普通の力として足すと、エネルギーがずれる |
 | 物体の速度とまとめて解く力 | `ForceLaw` に `isCoupled` を付ける。ほかの力を合計した後に大きさを決めてから加える（回路の電流が受ける力） |
-| 力学とは別の状態を持つ仕組み（気体・回路など） | `Subsystem` を実装して `subsystems.ts` に加える。使わない段階は書かない。エネルギーの出入りは `energyFlows` で返せば、内訳に出る |
+| 力学とは別の状態を持つ仕組み（気体・回路など） | `Subsystem` を実装して `subsystems.ts` に加える。使わない段階は書かない。エネルギーの出入りは `energyFlows` で返せば、内訳に出る。触れ合った物の力積が要るなら `contactLog` を持たせる |
 | 回路の部品 | `types.ts` の `PartSpec`、`networks.ts` の `PART_INFO` と標準の値、`networkSolver.ts` に電流と電圧の関係と熱、`networkEquations.ts` に式の項、`renderer/networks.ts` に記号、`CircuitPartEditor.tsx` に設定 |
 | 熱機関のサイクル | `types.ts` の `GasCycle` に種類を足し、`cylinders.ts` の `describeCycle` に、過程ごとの体積と熱の出入りを書く |
 | 途中で起こすこと | `types.ts` の `EventAction` に種類を足し、`events.ts` に実行・名前・相手がいるかの確認を書く |
@@ -138,6 +141,15 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 - ピストンは普通の剛体で、`guideSliders` が作る仮のスライダーで筒の向きに拘束する。溝を扱う所では `world.sliders` でなく `allSliders(world)` を使う。ピストンを外すときは、必ず `detachPiston` を通す。
 - 筒の壁は、自分のピストンとは衝突させない（`SolidWall.ignoredIds`）。
 - 停止中にピストンや寸法を動かしたときは、気体は押し縮められず、温度を保って物質量も変えない（`forgetVolumes`）。
+- 部屋の番号が変わるときは、管と熱の通り道の端も付け直す（`renumberChambers`）。
+
+### コックと、物体の熱
+
+- 管を流れる気体は、1 mol あたり $C_pT$ のエネルギーを運ぶ（押し出す仕事の分を含む）。$C_vT$ だけを運ぶと、残った気体が断熱線からずれる。体積の変化で気体がする仕事とは別に、`GasChamber.inflow` に数える。
+- 圧力や温度の差は、指数関数で縮める。差に比例した量をそのまま移すと、通りやすい管や小さい熱容量で行き過ぎて振動する。
+- 摩擦熱は「力積 × サブステップの前後の平均の速度」で求める（`HeatSolver`）。`probe.ts` が接触の仕事を数える方法と同じなので、減ったエネルギーと熱が合う。どちらかを変えるときは、両方を変える。
+- 物体の熱は、300 K を 0 として位置エネルギーに含める（`body-heat`）。温度を変えない熱源（`isReservoir`）は「外」とみなし、出入りを `energyFlows` で返す。
+- 温度を考えるかどうかで、物体の動きは変わらない。
 
 ### 回路
 

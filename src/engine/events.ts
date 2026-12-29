@@ -2,6 +2,7 @@ import { chamberLabel, findCylinderOf } from './cylinders';
 import { EntityIndex, linkEndLabel } from './links';
 import { MIN_SEPARATION, partName } from './networks';
 import type {
+  BodyHeat,
   EventAction,
   LinkEnds,
   Particle,
@@ -86,6 +87,10 @@ export function isPending(world: WorldState, event: WorldEvent): boolean {
       return findCapacitor(world, action.partId) !== undefined;
     case 'heater':
       return findChamber(world, action) !== undefined;
+    case 'body-heater':
+      return world.bodies.some((b) => b.id === action.targetId && b.heat);
+    case 'valve':
+      return world.gasPipes.some((p) => p.id === action.pipeId);
     case 'release':
       return isHeld(world, action.targetId);
     case 'split':
@@ -125,6 +130,8 @@ const ACTION_LABELS: Record<EventAction['kind'], string> = {
   switch: 'スイッチの切り替え',
   plates: '極板の移動',
   heater: 'ヒーターの切り替え',
+  'body-heater': 'ヒーターの切り替え',
+  valve: 'コックの切り替え',
   release: '固定を外した',
   split: '分裂',
 };
@@ -143,6 +150,12 @@ function perform(world: WorldState, action: EventAction): void {
   } else if (action.kind === 'heater') {
     const chamber = findChamber(world, action);
     if (chamber) chamber.heaterPower = action.power;
+  } else if (action.kind === 'body-heater') {
+    const heat = world.bodies.find((b) => b.id === action.targetId)?.heat;
+    if (heat) heat.heaterPower = action.power;
+  } else if (action.kind === 'valve') {
+    const pipe = world.gasPipes.find((p) => p.id === action.pipeId);
+    if (pipe) pipe.isOpen = action.isOpen;
   } else if (action.kind === 'release') {
     const body = world.bodies.find((b) => b.id === action.targetId);
     if (body) Object.assign(body, { motionType: 'dynamic', vx: 0, vy: 0, omega: 0 });
@@ -235,7 +248,9 @@ function splitRect(world: WorldState, b: RigidBody, ratio: number, energy: numbe
     mass: m2,
     ...place(center2, -u * ratio),
     ...(b.charge && { charge: b.charge * (1 - ratio) }),
+    ...(b.heat && { heat: shareOfHeat(b.heat, 1 - ratio) }),
   };
+  if (b.heat) b.heat = shareOfHeat(b.heat, ratio);
   Object.assign(b, place(center1, u * (1 - ratio)));
   b.shape = { kind: 'rect', width: width * ratio, height };
   b.mass = m1;
@@ -248,6 +263,14 @@ function splitRect(world: WorldState, b: RigidBody, ratio: number, energy: numbe
       : { id: second.id, local: { x: local.x - center2, y: local.y } }
   );
 }
+
+/** 温度は同じまま、受け取った熱の合計だけを質量の割合で分ける */
+const shareOfHeat = (heat: BodyHeat, ratio: number): BodyHeat => ({
+  ...heat,
+  contactHeat: heat.contactHeat * ratio,
+  heatIn: heat.heatIn * ratio,
+  heatOut: heat.heatOut * ratio,
+});
 
 /** 剛体に付いている接続を、move が返す剛体と点に付け替える */
 function moveAttachments(
@@ -291,6 +314,15 @@ function nextLabel(items: readonly { label: string }[]): string {
 
 /** 「紐 P1–P2 を切る」のような、することの説明 */
 export function describeAction(world: WorldState, action: EventAction): string {
+  if (action.kind === 'body-heater') {
+    const label = world.bodies.find((b) => b.id === action.targetId)?.label ?? '?';
+    return `B${label} のヒーターを${action.power === 0 ? '切る' : ` ${action.power} W にする`}`;
+  }
+  if (action.kind === 'valve') {
+    const number = world.gasPipes.findIndex((p) => p.id === action.pipeId) + 1;
+    const name = world.gasPipes.length > 1 ? `コック ${number} ` : 'コック';
+    return `${name}を${action.isOpen ? '開く' : '閉じる'}`;
+  }
   if (action.kind === 'heater') {
     const cylinder = world.cylinders.find((c) => c.id === action.cylinderId);
     const name = cylinder ? chamberLabel(world, cylinder, action.chamber) : '消した気体';

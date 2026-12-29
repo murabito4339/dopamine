@@ -25,6 +25,8 @@ import {
   removeCylinder,
   ROOM_TEMPERATURE,
 } from '../engine/cylinders';
+import { chamberAt, createPipe, pipePath } from '../engine/gasPipes';
+import { createBodyHeat, createHeatLink, heatLinkEnds, isSameEnd } from '../engine/heat';
 import {
   addGasParticles,
   createGasBox,
@@ -59,6 +61,7 @@ import type {
   Conductor,
   CurveMode,
   Cylinder,
+  HeatEnd,
   HingeJoint,
   LinkEnds,
   Particle,
@@ -105,10 +108,15 @@ export type Selection =
   | { kind: 'thruster'; id: string }
   | { kind: 'gas-box'; id: string }
   | { kind: 'cylinder'; id: string }
+  | { kind: 'pipe'; id: string }
+  | { kind: 'heat-link'; id: string }
   | { kind: 'circuit'; id: string }
   | { kind: 'circuit-part'; id: string }
   | { kind: 'field-region'; id: string }
   | null;
+
+/** 気体の入れ物を置くツール */
+type GasContainer = 'cylinder' | 'cylinder-closed' | 'vessel';
 
 interface CanvasViewProps {
   worldRef: MutableRefObject<WorldState>;
@@ -304,8 +312,16 @@ export function CanvasView({
     currentWorld: Vec2;
   } | null>(null);
 
-  /** 直線を引くドラッグ。closed があれば、壁ではなくシリンダーを置く */
-  const wallDrawingRef = useRef<{ start: Vec2; end: Vec2; closed?: boolean } | null>(null);
+  /** コック・熱の通り道: 気体か剛体から相手へのドラッグ */
+  const heatDraggingRef = useRef<{
+    type: 'pipe' | 'heat-link';
+    from: HeatEnd;
+    startWorld: Vec2;
+    currentWorld: Vec2;
+  } | null>(null);
+
+  /** 直線を引くドラッグ。container があれば、壁ではなく気体の入れ物を置く */
+  const wallDrawingRef = useRef<{ start: Vec2; end: Vec2; container?: GasContainer } | null>(null);
   /** 気体の箱・区切った場: 範囲を決めるドラッグ */
   const areaDrawingRef = useRef<{
     type: 'gas-box' | 'field-region';
@@ -354,6 +370,7 @@ export function CanvasView({
     thrusterConnectingRef.current = null;
     fieldDrawingRef.current = null;
     jointDraggingRef.current = null;
+    heatDraggingRef.current = null;
     areaDrawingRef.current = null;
     partDrawingRef.current = null;
     aimingRef.current = null;
@@ -515,6 +532,10 @@ export function CanvasView({
           previewType = 'joint';
           previewStartWorld = jointDraggingRef.current.startWorld;
           previewEndWorld = jointDraggingRef.current.currentWorld;
+        } else if (heatDraggingRef.current) {
+          previewType = 'joint';
+          previewStartWorld = heatDraggingRef.current.startWorld;
+          previewEndWorld = heatDraggingRef.current.currentWorld;
         } else if (thrusterConnectingRef.current) {
           previewType = 'thruster';
           previewStartWorld = thrusterConnectingRef.current.startWorld;
@@ -568,6 +589,8 @@ export function CanvasView({
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           selectedGasBoxId: sel?.kind === 'gas-box' ? sel.id : null,
           selectedCylinderId: sel?.kind === 'cylinder' ? sel.id : null,
+          selectedPipeId: sel?.kind === 'pipe' ? sel.id : null,
+          selectedHeatLinkId: sel?.kind === 'heat-link' ? sel.id : null,
           selectedCircuitId: sel?.kind === 'circuit' ? sel.id : null,
           selectedPartId: sel?.kind === 'circuit-part' ? sel.id : null,
           selectedRegionId: sel?.kind === 'field-region' ? sel.id : null,
@@ -876,6 +899,29 @@ export function CanvasView({
       }) ?? null
     );
   };
+
+  /** 管とコック、熱の通り道 */
+  const hitTestHeatPath = (at: Vec2): { kind: 'pipe' | 'heat-link'; id: string } | null => {
+    const margin = 11 / cameraRef.current.pixelsPerMeter;
+    const world = worldRef.current;
+    const isNear = (path: readonly Vec2[]) =>
+      path.some((p, i) => {
+        const q = path[i + 1];
+        return q !== undefined && distPointToSegment(at.x, at.y, p.x, p.y, q.x, q.y) <= margin;
+      });
+    const pipe = world.gasPipes.find((p) => isNear(pipePath(world, p)));
+    if (pipe) return { kind: 'pipe', id: pipe.id };
+    const link = world.heatLinks.find((l) => isNear(heatLinkEnds(world, l) ?? []));
+    return link ? { kind: 'heat-link', id: link.id } : null;
+  };
+
+  /** コックは気体の部屋、熱の通り道は剛体か気体の部屋につなぐ */
+  const pickHeatEnd = (
+    type: 'pipe' | 'heat-link',
+    hitB: RigidBody | null,
+    at: Vec2
+  ): HeatEnd | null =>
+    type === 'heat-link' && hitB ? { bodyId: hitB.id } : chamberAt(worldRef.current, at);
 
   /** 区切った場は、輪郭をクリックして選ぶ。選んだ後は、中をドラッグしても動かせる */
   const hitTestRegionId = (worldPos: Vec2): string | null => {
@@ -1238,17 +1284,54 @@ export function CanvasView({
     onWorldMutated();
   };
 
-  const addCylinder = (from: Vec2, to: Vec2, isClosed: boolean) => {
+  const connectHeat = (type: 'pipe' | 'heat-link', a: HeatEnd, b: HeatEnd | null) => {
+    if (!b || isSameEnd(a, b)) return;
+    const world = worldRef.current;
+    const links = type === 'pipe' ? world.gasPipes : world.heatLinks;
+    const existing = links.find(
+      (l) => (isSameEnd(l.a, a) && isSameEnd(l.b, b)) || (isSameEnd(l.a, b) && isSameEnd(l.b, a))
+    );
+    const id = existing?.id ?? newId(type === 'pipe' ? 'gp' : 'hl');
+    if (!existing && type === 'heat-link') {
+      for (const end of [a, b]) {
+        const body = 'bodyId' in end && world.bodies.find((item) => item.id === end.bodyId);
+        if (body) body.heat ??= createBodyHeat();
+      }
+      world.heatLinks.push(createHeatLink(id, a, b));
+    } else if (!existing && !('bodyId' in a) && !('bodyId' in b)) {
+      world.gasPipes.push(createPipe(id, a, b));
+    }
+    onSelect({ kind: type, id });
+    onWorldMutated();
+  };
+
+  const addVessel = (from: Vec2, length: number, angle: number) => {
+    const world = worldRef.current;
+    const c = createCylinder(newId('cy'), from.x, from.y, { angle, length, isClosed: true });
+    c.chambers = [createChamber((ATMOSPHERE * length * c.area) / (GAS_CONSTANT * ROOM_TEMPERATURE))];
+    world.cylinders.push(c);
+    onSelect({ kind: 'cylinder', id: c.id });
+    onWorldMutated();
+  };
+
+  const addCylinder = (from: Vec2, to: Vec2, container: GasContainer) => {
+    const isClosed = container !== 'cylinder';
     const world = worldRef.current;
     const reach = Math.hypot(to.x - from.x, to.y - from.y);
     const isDragged = reach >= 0.4;
-    const length = isDragged ? Math.max(0.6, reach) : isClosed ? 2 : 1.4;
+    const length = isDragged
+      ? Math.max(0.6, reach)
+      : { cylinder: 1.4, 'cylinder-closed': 2, vessel: 0.9 }[container];
     // 置くときは、15° きざみの向きにそろえる
     const step = Math.PI / 12;
     const angle = isDragged
       ? Math.round(Math.atan2(to.y - from.y, to.x - from.x) / step) * step
       : isClosed ? 0 : Math.PI / 2;
     const start = isDragged || !isClosed ? from : { x: from.x - length / 2, y: from.y };
+    if (container === 'vessel') {
+      addVessel(start, length, angle);
+      return;
+    }
     const c = createCylinder(newId('cy'), start.x, start.y, { angle, length, isClosed });
     const position = isClosed ? (length - PISTON_THICKNESS) / 2 : length / 2;
     const piston = createPiston(newId('b'), c, position, isClosed ? 5 : 10);
@@ -1556,6 +1639,19 @@ export function CanvasView({
       return;
     }
 
+    if (activeTool === 'pipe' || activeTool === 'heat-link') {
+      const from = pickHeatEnd(activeTool, hitB, worldPos);
+      if (from) {
+        heatDraggingRef.current = {
+          type: activeTool,
+          from,
+          startWorld: worldPos,
+          currentWorld: worldPos,
+        };
+      }
+      return;
+    }
+
     if (activeTool === 'thruster') {
       if (hitP) {
         thrusterConnectingRef.current = {
@@ -1614,6 +1710,14 @@ export function CanvasView({
       if (hitB) {
         removeEntity(world, 'body', hitB.id);
         if (selection?.kind === 'body' && selection.id === hitB.id) onSelect(null);
+        onWorldMutated();
+        return;
+      }
+      const hitPath = hitTestHeatPath(worldPos);
+      if (hitPath) {
+        world.gasPipes = world.gasPipes.filter((p) => p.id !== hitPath.id);
+        world.heatLinks = world.heatLinks.filter((l) => l.id !== hitPath.id);
+        if (selection?.id === hitPath.id) onSelect(null);
         onWorldMutated();
         return;
       }
@@ -1686,8 +1790,8 @@ export function CanvasView({
       return;
     }
 
-    if (activeTool === 'cylinder' || activeTool === 'cylinder-closed') {
-      wallDrawingRef.current = { start: worldPos, end: worldPos, closed: activeTool === 'cylinder-closed' };
+    if (activeTool === 'cylinder' || activeTool === 'cylinder-closed' || activeTool === 'vessel') {
+      wallDrawingRef.current = { start: worldPos, end: worldPos, container: activeTool };
       return;
     }
 
@@ -1748,6 +1852,12 @@ export function CanvasView({
       if (isPlaying && hitB.motionType === 'dynamic') {
         hitB.motionType = 'static';
       }
+      return;
+    }
+
+    const hitPath = hitTestHeatPath(worldPos);
+    if (hitPath) {
+      onSelect(hitPath);
       return;
     }
 
@@ -1878,6 +1988,11 @@ export function CanvasView({
 
     if (jointDraggingRef.current) {
       jointDraggingRef.current.currentWorld = worldPos;
+      return;
+    }
+
+    if (heatDraggingRef.current) {
+      heatDraggingRef.current.currentWorld = worldPos;
       return;
     }
 
@@ -2127,6 +2242,12 @@ export function CanvasView({
       else addGear(end.id, hitTestBody(worldPos.x, worldPos.y));
     }
 
+    if (heatDraggingRef.current) {
+      const { type, from } = heatDraggingRef.current;
+      heatDraggingRef.current = null;
+      connectHeat(type, from, pickHeatEnd(type, hitTestBody(worldPos.x, worldPos.y), worldPos));
+    }
+
     if (thrusterConnectingRef.current) {
       const info = thrusterConnectingRef.current;
       thrusterConnectingRef.current = null;
@@ -2175,10 +2296,10 @@ export function CanvasView({
     partDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
-      const { start, closed } = wallDrawingRef.current;
+      const { start, container } = wallDrawingRef.current;
       wallDrawingRef.current = null;
-      if (closed !== undefined) {
-        addCylinder(start, worldPos, closed);
+      if (container) {
+        addCylinder(start, worldPos, container);
       } else if (Math.hypot(worldPos.x - start.x, worldPos.y - start.y) >= 0.08) {
         const id = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         world.walls.push({

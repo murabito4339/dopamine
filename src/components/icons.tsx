@@ -213,6 +213,27 @@ const TOOL_ICONS: Record<ToolType, ReactNode> = {
       {dot(17.5, 12.5, 1.2)}
     </>
   ),
+  vessel: (
+    <>
+      <path d="M3 6h18v12H3z" />
+      {dot(8, 10, 1.2)}
+      {dot(12, 14.5, 1.2)}
+      {dot(16.5, 10.5, 1.2)}
+    </>
+  ),
+  pipe: (
+    <>
+      <path d="M1.5 10h5.8M1.5 14h5.8M16.7 10h5.8M16.7 14h5.8" />
+      <circle cx="12" cy="12" r="5" />
+      <path d="M12 7v10" strokeWidth="2.6" />
+    </>
+  ),
+  'heat-link': (
+    <>
+      <path d="M1.5 7h5v10h-5zM17.5 7h5v10h-5z" />
+      <path d="M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5" />
+    </>
+  ),
   'gas-box': (
     <>
       <path d="M17 5H3v14h14M17 4v16M17 12h4.5" />
