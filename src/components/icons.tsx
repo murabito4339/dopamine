@@ -234,6 +234,32 @@ const TOOL_ICONS: Record<ToolType, ReactNode> = {
       <path d="M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5" />
     </>
   ),
+  'wave-string': (
+    <>
+      <path d="M2.5 5v14M21.5 5v14" />
+      <path d="M2.5 12c3.2-8 6.3-8 9.5 0s6.3 8 9.5 0" />
+    </>
+  ),
+  'wave-pipe': <path d="M2.5 6h18.5v12H2.5M5.5 9v6M7.8 9v6M11 9v6M15.5 9v6M17.8 9v6" />,
+  'wave-tank': (
+    <path d="M3 4.5h18v15H3zM6 9.2c2-1.8 4-1.8 6 0s4 1.8 6 0M6 14.8c2-1.8 4-1.8 6 0s4 1.8 6 0" />
+  ),
+  'wave-source': (
+    <>
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="9" />
+      {dot(12, 12, 1.8)}
+    </>
+  ),
+  'wave-region': (
+    <path d="M3 13h18v7H3zM5.5 3v7M10 3v7M14.5 3v7M19 3v7M6 16.5h.1M12 16.5h.1M18 16.5h.1" />
+  ),
+  'wave-observer': (
+    <>
+      <path d="M8.5 3.5h7v7h-7z" />
+      <path d="M2.5 17.5c1.6-4 3.2-4 4.8 0s3.1 4 4.7 0 3.1-4 4.7 0 3.2 4 4.8 0" />
+    </>
+  ),
   'gas-box': (
     <>
       <path d="M17 5H3v14h14M17 4v16M17 12h4.5" />

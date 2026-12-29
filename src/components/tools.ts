@@ -43,6 +43,12 @@ export type ToolType =
   | 'vessel'
   | 'pipe'
   | 'heat-link'
+  | 'wave-string'
+  | 'wave-pipe'
+  | 'wave-tank'
+  | 'wave-source'
+  | 'wave-region'
+  | 'wave-observer'
   | 'delete';
 
 export interface ToolMeta {
@@ -263,10 +269,54 @@ const STATISTICS_GROUPS: ToolGroup[] = [
   },
 ];
 
+const WAVE_GROUPS: ToolGroup[] = [
+  {
+    title: '弦と気柱',
+    tools: [
+      {
+        id: 'wave-string',
+        label: '弦',
+        hint: '横へドラッグして、波が伝わる弦を張る。クリックだけなら標準の長さ。波の形と端の種類は「設定」で変える',
+      },
+      {
+        id: 'wave-pipe',
+        label: '気柱',
+        hint: '横へドラッグして、音の波が伝わる管を置く。始めは左が開いた端、右が閉じた端',
+      },
+    ],
+  },
+  {
+    title: '水面を広がる波',
+    tools: [
+      {
+        id: 'wave-tank',
+        label: '水面',
+        hint: 'ドラッグした範囲を、波が伝わる水面にする。直線壁・台の曲線・固定した剛体が障害物になる',
+      },
+      {
+        id: 'wave-source',
+        label: '波源',
+        hint: 'クリックで円形の波を出す点を配置。ドラッグすると、まっすぐな波を出す線になる',
+      },
+      {
+        id: 'wave-region',
+        label: '浅い所',
+        hint: '水面の上をドラッグして、波が遅く伝わる範囲を置く。速さや形は「設定」で変える',
+      },
+      {
+        id: 'wave-observer',
+        label: '観測点',
+        hint: 'クリックで、水面の高さを記録する点を配置。揺れと振動数が「解析」に出る',
+      },
+    ],
+  },
+];
+
 export const TOOL_FIELDS: ToolField[] = [
   { title: '力学', groups: MECHANICS_GROUPS },
   { title: '電磁気学', groups: ELECTROMAGNETISM_GROUPS },
   { title: '熱・統計', groups: STATISTICS_GROUPS },
+  { title: '波', groups: WAVE_GROUPS },
 ];
 
 /** 座標系の選択肢。ツールではなくワールドの設定を切り替える */

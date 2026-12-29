@@ -27,6 +27,8 @@ export function createEmptyWorld(settings: WorldSettings): WorldState {
     circuits: [],
     circuitParts: [],
     fieldRegions: [],
+    waveLines: [],
+    waveTanks: [],
     events: [],
     settings,
   };

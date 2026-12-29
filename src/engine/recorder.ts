@@ -10,6 +10,7 @@ import { MAX_FRAME_SECONDS, stepPhysics } from './solver';
 import { StateHistory } from './stateHistory';
 import { measureTotals, type WorldTotals } from './totals';
 import type { WorldState } from './types';
+import { advanceWaves } from './waves';
 
 /**
  * 実験の記録係。ワールドを進めながら、力・保存量・動きを記録する。
@@ -157,6 +158,7 @@ export class RunRecorder {
   private stepPart(world: WorldState, dt: number): void {
     const { probe } = this;
     stepPhysics(world, dt, probe);
+    advanceWaves(world, dt);
     this.forces = probe.readForces();
     this.history.record(world);
     this.gas.record(world, probe, dt);

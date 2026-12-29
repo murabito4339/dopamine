@@ -58,15 +58,24 @@ export { addGasParticles, createGasBox } from './gas';
 export { createBodyHeat };
 export { localToWorld } from './links';
 export { hueInk, INKS };
+export {
+  createWaveLine,
+  createWaveObserver,
+  createWaveRegion,
+  createWaveSource,
+  createWaveTank,
+} from './waves';
 
 /** 目次の大見出し。左のツールと同じ分野分けで、この順に並ぶ */
-export const PRESET_FIELD_TITLES = ['力学', '電磁気学', '熱・統計', '座標系'] as const;
+export const PRESET_FIELD_TITLES = ['力学', '電磁気学', '熱・統計', '波', '座標系'] as const;
 export type PresetFieldTitle = (typeof PRESET_FIELD_TITLES)[number];
 
 export interface PresetCamera {
   x: number;
   y: number;
   pixelsPerMeter: number;
+  /** 画面が狭くても、横にこの長さ (m) が収まるように縮める */
+  minWidth?: number;
 }
 
 export interface PresetEntry {

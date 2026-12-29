@@ -31,7 +31,7 @@ import type {
   WallCurve,
   WorldState,
 } from '../engine/types';
-import type { Selection } from './CanvasView';
+import { isWaveSelection, type Selection } from './CanvasView';
 import { CircuitEditor } from './CircuitEditor';
 import { CircuitPartEditor } from './CircuitPartEditor';
 import { addEvent, EventList } from './EventList';
@@ -40,6 +40,7 @@ import { CylinderEditor } from './CylinderEditor';
 import { GasBoxEditor } from './GasBoxEditor';
 import { BodyHeatFields, HeatLinkEditor, PipeEditor } from './HeatEditor';
 import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
+import { WaveEditor, waveTitle } from './WaveEditor';
 
 interface InspectorProps {
   worldRef: MutableRefObject<WorldState>;
@@ -203,6 +204,7 @@ export function Inspector({
     selection?.kind === 'field-region'
       ? world.fieldRegions.find((r) => r.id === selection.id) ?? null
       : null;
+  const wave = isWaveSelection(selection) ? selection : null;
   const thruster =
     selection?.kind === 'thruster'
       ? world.thrusters.find((th) => th.id === selection.id) ?? null
@@ -368,6 +370,7 @@ export function Inspector({
     circuit ||
     part ||
     region ||
+    wave ||
     thruster;
 
   const title = particle
@@ -404,6 +407,8 @@ export function Inspector({
     ? PART_INFO[part.kind].name
     : region
     ? '区切った場'
+    : wave
+    ? waveTitle(world, wave)
     : thruster
     ? 'スラスター'
     : wall
@@ -1251,6 +1256,7 @@ export function Inspector({
           </div>
         )}
 
+        {wave && <WaveEditor world={world} selection={wave} onMutate={onMutateWorld} />}
         {gasBox && <GasBoxEditor world={world} box={gasBox} onMutate={onMutateWorld} />}
         {cylinder && (
           <CylinderEditor

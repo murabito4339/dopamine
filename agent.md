@@ -7,8 +7,8 @@
 
 物を置いて動かし、運動方程式と保存量を同時に見られる、教育用の 2 次元の物理サンドボックス。
 
-- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、回路（枝分かれ、過渡現象、交流、相互誘導、電球とダイオード）と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）、理想気体の状態変化と熱機関（ピストン、定積・定圧・等温・断熱、熱効率）、コックでつないだ気体の行き来、剛体の温度と熱（比熱、摩擦熱、熱伝導）、質点どうしの分子間力（粒子で見る凝縮・融解・表面張力）。
-- **扱わない**: 電磁場そのものの時間変化（電磁波）、状態量で扱う物体の状態変化（融解・沸騰）と熱膨張、物体の中の温度のむら、質点の温度、回路のジュール熱で物体が温まること、手書きの曲線。
+- **扱う**: 質点と剛体の力学、一様な電磁場・範囲を区切った電磁場・クーロン力の中の荷電粒子、平行な電流どうしの力、回路（枝分かれ、過渡現象、交流、相互誘導、電球とダイオード）と磁場の中を動く導線（電磁誘導）、途中で起こすこと（切る・スイッチ・分裂）、慣性系でない座標系、多数の粒子の統計（速さの分布・温度・圧力）、理想気体の状態変化と熱機関（ピストン、定積・定圧・等温・断熱、熱効率）、コックでつないだ気体の行き来、剛体の温度と熱（比熱、摩擦熱、熱伝導）、質点どうしの分子間力（粒子で見る凝縮・融解・表面張力）、弦・気柱・水面を伝わる波（反射、重ね合わせ、定常波と共鳴、干渉、回折、屈折、ドップラー効果）。
+- **扱わない**: 電磁場そのものの時間変化（電磁波）、波と物体のあいだの力とエネルギーのやりとり、波長で速さが変わる波（分散）、状態量で扱う物体の状態変化（融解・沸騰）と熱膨張、物体の中の温度のむら、質点の温度、回路のジュール熱で物体が温まること、手書きの曲線。
 - **動く場所**: GitHub Pages。サーバーを持たず、すべてブラウザの中で完結する。
 - **技術**: TypeScript（`strict`）、React、Vite、Tailwind CSS v4、Canvas 2D、KaTeX。
 
@@ -34,7 +34,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 - 物理の要素はすべて、JSON にできるただのオブジェクトにする（`types.ts`）。
 - 毎フレーム `useState` を更新しない。画面の数値は、150 ms ごとにまとめて更新する。
 - 画面からワールドを進めるときは `stepPhysics` を直接呼ばず、`RunRecorder.step`（倍速の再生は `advance`）を使う。倍速は `dt` を大きくせず、進める回数を増やす。停止中に書き換えたら `noteEdit`、別のワールドに替えたら `reset` を呼ぶ。
-- 左のツール・設定パネル・`forces/`・プリセットの目次は、同じ分野分け（「力学」「電磁気学」「熱・統計」「座標系」）にそろえる。
+- 左のツール・設定パネル・`forces/`・プリセットの目次は、同じ分野分け（「力学」「電磁気学」「熱・統計」「波」「座標系」）にそろえる。質点とばねで作る波は、力学の「ばね・波」に置く。
 
 ### エンジンのファイル
 
@@ -61,6 +61,8 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `networks.ts`, `networkSolver.ts`, `networkEquations.ts` | 枝分かれのある回路の部品とつながり方、電流の計算と読み、キルヒホッフの法則の式 |
 | `conductors.ts`, `matrix.ts` | 磁場の中を動く導線（2 種類の回路に共通）、連立 1 次方程式 |
 | `links.ts`, `rigidBodyUtils.ts`, `curveUtils.ts` | 接続点、剛体の形と慣性モーメント、曲線の点 |
+| `waves.ts` | 波の要素を作る・探す・動かす・消す、全部の波を進める入口、共鳴する振動数 |
+| `waveLines.ts`, `waveTanks.ts`, `waveEquations.ts` | 弦と気柱の計算、水面の計算と観測点・スクリーンの記録、波の式 |
 | `equations.ts` | 運動方程式の LaTeX |
 | `totals.ts`, `probe.ts`, `recorder.ts` | 保存量の合計、原因ごとの力積と仕事の計測、記録 |
 | `stateHistory.ts`, `phaseSpace.ts` | 動きの記録と、位相空間の軸 |
@@ -76,13 +78,14 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | `renderer/sketch.ts`, `mechanisms.ts`, `circuits.ts`, `networks.ts`, `forceArrows.ts`, `camera.ts` | 線・矢印・斜線、歯車とベルトの形、1 つの輪の回路図と導線、枝分かれのある回路、力の矢印、座標の変換 |
 | `renderer/cylinders.ts` | 筒・気体・熱源と、見た目だけの分子の動き |
 | `renderer/heat.ts` | 管とコック、熱の通り道、剛体の温度 |
+| `renderer/waves.ts` | 弦・気柱・水面、波源と観測点 |
 | `renderer/fieldLines.ts`, `fieldRegions.ts` | 電気力線・等電位線・磁力線、区切った場と ⊙⊗ の記号 |
 | `components/CanvasView.tsx` | 図の上での操作（配置・選択・ドラッグ・削除） |
 | `components/tools.ts`, `ToolPalette.tsx`, `icons.tsx` | ツールの定義、左の一覧、アイコン |
 | `components/ToolBar.tsx`, `PresetIndex.tsx`, `TransportBar.tsx` | 上の帯、プリセットの目次（見出しごとの開閉をブラウザに記憶する）、再生の操作 |
 | `components/MathPanel.tsx` | 「式とエネルギー」 |
-| `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `CylinderPanel.tsx`, `PVChart.tsx`, `HeatPanel.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
-| `components/Inspector.tsx`, `CylinderEditor.tsx`, `HeatEditor.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `EventList.tsx` | 「設定」 |
+| `components/AnalysisPanel.tsx`, `PhasePlot.tsx`, `CylinderPanel.tsx`, `PVChart.tsx`, `HeatPanel.tsx`, `WavePanel.tsx`, `GasPanel.tsx`, `GasCharts.tsx` | 「解析」 |
+| `components/Inspector.tsx`, `CylinderEditor.tsx`, `HeatEditor.tsx`, `GasBoxEditor.tsx`, `CircuitEditor.tsx`, `CircuitPartEditor.tsx`, `CircuitChart.tsx`, `FieldRegionEditor.tsx`, `WaveEditor.tsx`, `EventList.tsx` | 「設定」 |
 | `components/ui.tsx`, `axis.ts` | 設定パネルの部品、グラフの目盛り |
 
 ## 4. 要素を足す場所
@@ -93,6 +96,7 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 | 速度に垂直で仕事をしない力 | 磁場やコリオリ力のように、`addGyration` で加える。普通の力として足すと、エネルギーがずれる |
 | 物体の速度とまとめて解く力 | `ForceLaw` に `isCoupled` を付ける。ほかの力を合計した後に大きさを決めてから加える（回路の電流が受ける力） |
 | 力学とは別の状態を持つ仕組み（気体・回路など） | `Subsystem` を実装して `subsystems.ts` に加える。使わない段階は書かない。エネルギーの出入りは `energyFlows` で返せば、内訳に出る。触れ合った物の力積が要るなら `contactLog` を持たせる |
+| 物体と力をやりとりしない仕組み（波など） | `Subsystem` にせず、`RunRecorder` が `stepPhysics` の後で進める。大きな配列は JSON に入れず、要素をキーにした `WeakMap` に置き、設定から作り直せるようにする |
 | 回路の部品 | `types.ts` の `PartSpec`、`networks.ts` の `PART_INFO` と標準の値、`networkSolver.ts` に電流と電圧の関係と熱、`networkEquations.ts` に式の項、`renderer/networks.ts` に記号、`CircuitPartEditor.tsx` に設定 |
 | 熱機関のサイクル | `types.ts` の `GasCycle` に種類を足し、`cylinders.ts` の `describeCycle` に、過程ごとの体積と熱の出入りを書く |
 | 途中で起こすこと | `types.ts` の `EventAction` に種類を足し、`events.ts` に実行・名前・相手がいるかの確認を書く |
@@ -186,6 +190,17 @@ src/App.tsx       全体の状態と、上の 3 つのつなぎ
 - 区切った電場は渦を持ちうるので、位置エネルギーを決めない。した仕事を「区切った電場」として内訳に出す。
 - 導体棒の $B\ell$ は、棒の長さの上で平均した磁場で決める。コイルは、向きが物体と一緒に回る棒（`turnsWithBody`）を 4 本つなぐ。
 - 長さの方向が違う導線が混ざるので、数式の `ê` には導線ごとの番号を付ける（`forceDirection`）。
+
+### 波
+
+- 波の形は JSON に入れない。要素（`WaveLine`・`WaveTank`）には設定だけを持ち、読み込むと波は始めからになる。
+- 弦と気柱は、右向きと左向きの波を 1 目盛りずつずらす。目盛りの間隔を「速さ × 刻み」に合わせるので、形が崩れない。反射は、端と境目の係数だけで決まる。
+- 水面は $\partial^2 h/\partial t^2 = \nabla\cdot(v^2\nabla h)$ を格子で解く。1 回に波が進む距離は点の間隔の $1/\sqrt2$ 倍未満にする。超えると計算が壊れる。
+- 波源は、揺れ $g(t)$ の **2 階微分**を力として加える。$g$ をそのまま加えたり、揺れの途中で波源を消したりすると、水が増えたままになり、閉じた水面が上がり続ける。消した波源も、0 に戻るまで揺らし続ける。
+- 開いた端には、完全整合層（Grote–Sim の式）を置く。抵抗で弱めるだけの帯では、波長が帯より長い波が 50% もはね返った。
+- 帯の中を端に沿って進む波は弱まらない。端に届いた壁と線の波源は、帯の中まで延ばす（`reachesOpenEdge`）。延ばさないと、壁の外を波が回りこむ。
+- 波長が点の間隔の 8 倍より短いと、波が遅れて伝わる。`WaveEditor.tsx` で知らせる。波より速く動く波源でも細かい波が遅れ、衝撃波の角度が理論より 2° ほど小さく出る。
+- 確かめるときは、点の波源の 1 波長先の振幅、2 つの波源の節の位置、屈折の法則、ドップラー効果の振動数、開いた端の反射（1% 以下）を使う。
 
 ### 途中で起こすこと
 

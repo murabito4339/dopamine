@@ -566,6 +566,110 @@ export interface WorldEvent {
   isDone?: boolean;
 }
 
+/** 弦や気柱の端。fixed は動かない端、free は自由に動く端、absorbing は波が出ていったまま戻らない端 */
+export type WaveEnd = 'fixed' | 'free' | 'absorbing';
+
+/** 始めに置く波の形 1 つ */
+export interface WavePulse {
+  shape: 'hump' | 'triangle' | 'square' | 'sine';
+  /** 中心の、左端からの距離 (m) と、全体の幅 (m) */
+  center: number;
+  width: number;
+  /** 高さ (m)。負なら谷 */
+  amplitude: number;
+  /** 進む向き。rest は静かに放した形で、両側へ半分ずつ進む */
+  direction: 'right' | 'left' | 'rest';
+}
+
+/** 直線の上を伝わる波。左端から右へのびる */
+export interface WaveLine {
+  id: string;
+  /** string は弦。pipe は気柱で、変位は空気が右へずれた距離 */
+  kind: 'string' | 'pipe';
+  /** 左端 */
+  x: number;
+  y: number;
+  length: number;
+  /** 波の速さ (m/s) */
+  speed: number;
+  left: WaveEnd;
+  right: WaveEnd;
+  /** 左端で起こす波。固定端なら端を動かし、自由端なら端を押し、波が戻らない端なら遠くから送り込む */
+  source?: { amplitude: number; frequency: number; cycles?: number };
+  /** 途中で速さが変わる点。position は長さに対する割合 (0〜1)、speed はその右側の速さ */
+  joint?: { position: number; speed: number };
+  /** 波が弱まる割合 (1/s)。振幅が e^(−damping·t) になる */
+  damping: number;
+  pulses: WavePulse[];
+  /** 右向きの波と左向きの波を分けて描く */
+  showParts: boolean;
+  /** 直前の 1 周期での揺れの幅を描く */
+  showEnvelope: boolean;
+}
+
+/** 水面の波源。x, y は計算が自動で更新する（vx, vy で動くとき） */
+export interface WaveSource {
+  id: string;
+  /** point は点で、円形の波を出す。line は線で、まっすぐな波を出す */
+  kind: 'point' | 'line';
+  x: number;
+  y: number;
+  /** 線の波源の長さ (m) と、線の向き (rad) */
+  length: number;
+  angle: number;
+  /** 点なら 1 波長離れた所、線なら出ていく波の振幅 (m) */
+  amplitude: number;
+  frequency: number;
+  /** 始めの位相 (rad) */
+  phase: number;
+  vx: number;
+  vy: number;
+}
+
+/** 波の速さが違う範囲（浅い所など）。(x, y) は中心 */
+export interface WaveRegion {
+  id: string;
+  x: number;
+  y: number;
+  shape: RegionShape;
+  angle: number;
+  speed: number;
+}
+
+/** 水面の高さを記録する点。x, y は計算が自動で更新する（vx, vy で動くとき） */
+export interface WaveObserver {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+}
+
+/** 波の伝わる水面。直線の壁・台の曲線・固定した剛体が、障害物になる */
+export interface WaveTank {
+  id: string;
+  /** 左下の角 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 波の速さ (m/s) */
+  speed: number;
+  /** 左右・上下の端から波が出ていくか。false なら端で反射する */
+  openX: boolean;
+  openY: boolean;
+  /** 波が弱まる割合 (1/s) */
+  damping: number;
+  sources: WaveSource[];
+  regions: WaveRegion[];
+  observers: WaveObserver[];
+  /** 波の強さを測る、縦のスクリーンの位置 (m) */
+  screenX?: number;
+  /** 色の濃さの倍率。省略すると 1 */
+  contrast?: number;
+}
+
 /** 運動方程式を立てる座標系: 慣性系・回転系・並進加速系 */
 export type FrameKind = 'inertial' | 'rotating' | 'accelerating';
 
@@ -636,6 +740,8 @@ export interface WorldState {
   circuits: Circuit[];
   circuitParts: CircuitPart[];
   fieldRegions: FieldRegion[];
+  waveLines: WaveLine[];
+  waveTanks: WaveTank[];
   events: WorldEvent[];
   settings: WorldSettings;
 }

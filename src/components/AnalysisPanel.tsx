@@ -3,6 +3,7 @@ import { listPhaseAxes } from '../engine/phaseSpace';
 import { FORCE_CAUSES } from '../engine/probe';
 import type { QuantityKey, QuantityReport, RunRecorder } from '../engine/recorder';
 import type { WorldState } from '../engine/types';
+import { hasWaves } from '../engine/waves';
 import { FORCE_GROUPS, forceColor, formatForce, NET_FORCE_COLOR } from '../renderer/forceArrows';
 import { CylinderPanel } from './CylinderPanel';
 import { GasPanel, hasStatistics } from './GasPanel';
@@ -10,6 +11,7 @@ import { HeatPanel } from './HeatPanel';
 import { MolecularPanel } from './MolecularPanel';
 import { PhasePlot } from './PhasePlot';
 import { CheckField, Section, Segmented } from './ui';
+import { WavePanel } from './WavePanel';
 
 interface AnalysisPanelProps {
   world: WorldState;
@@ -81,6 +83,7 @@ export function AnalysisPanel({
           onSelect={onSelectCylinder}
         />
       )}
+      <WavePanel world={world} />
       <HeatPanel world={world} samples={recorder.heat.samples} />
       {hasStatistics(world) && (
         <GasPanel
@@ -101,6 +104,7 @@ export function AnalysisPanel({
           <p className="text-[11px] leading-relaxed text-ink-soft">
             t = {recorder.baselineTime.toFixed(2)} s からの変化と、その原因。
             {world.settings.frame.kind !== 'inertial' && 'この座標系の中で測った値です。'}
+            {hasWaves(world) && '波のエネルギーと運動量は含みません。'}
           </p>
           <button type="button" onClick={onRebase} className="btn shrink-0">
             今を基準にする

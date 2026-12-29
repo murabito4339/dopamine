@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnalysisPanel } from './components/AnalysisPanel';
-import { CanvasView, type Selection } from './components/CanvasView';
+import { CanvasView, isWaveSelection, type Selection } from './components/CanvasView';
 import { Inspector } from './components/Inspector';
 import { MathPanel, type EnergyPoint } from './components/MathPanel';
 import { ToolBar } from './components/ToolBar';
@@ -12,15 +12,17 @@ import { removeGasBox } from './engine/gas';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
 import { removeEntity } from './engine/links';
 import { connectedParts } from './engine/networks';
+import type { PresetCamera } from './engine/presetKit';
 import { createPresetWorld, PRESETS } from './engine/presets';
 import { RunRecorder } from './engine/recorder';
 import type { CircuitPart, FrameKind, WorldState } from './engine/types';
+import { hasWaves, removeWaveItem } from './engine/waves';
 import { importWorld } from './engine/worldFile';
 import type { Camera } from './renderer/drawWorld';
 
 const MAX_ENERGY_HISTORY = 100;
 const INITIAL_PRESET_ID = 'moving-wedge';
-const DEFAULT_CAMERA: Camera = { x: 0, y: 0.25, pixelsPerMeter: 130 };
+const DEFAULT_CAMERA: PresetCamera = { x: 0, y: 0.25, pixelsPerMeter: 130 };
 
 export default function App() {
   const [currentPresetId, setCurrentPresetId] = useState(INITIAL_PRESET_ID);
@@ -114,7 +116,11 @@ export default function App() {
     setImportedFile(null);
     worldRef.current = createPresetWorld(id);
     const preset = PRESETS.find((p) => p.id === id);
-    cameraRef.current = { ...(preset?.camera ?? DEFAULT_CAMERA) };
+    const { minWidth = 0, ...camera } = preset?.camera ?? DEFAULT_CAMERA;
+    if (minWidth > 0) {
+      camera.pixelsPerMeter = Math.min(camera.pixelsPerMeter, window.innerWidth / minWidth);
+    }
+    cameraRef.current = camera;
     setRenderFlags((prev) => ({
       ...prev,
       showFieldLines: preset?.show?.fieldLines ?? false,
@@ -122,13 +128,13 @@ export default function App() {
     }));
     recorder.reset(worldRef.current);
     setSelection(null);
-    // 気体や熱は、分布・p–V 図・温度の変化を見るためのもの
+    // 気体・熱・波は、分布・p–V 図・温度の変化・観測点の揺れを見るためのもの
     const { gasBoxes, cylinders, bodies, settings } = worldRef.current;
     const isThermal =
       gasBoxes.length + cylinders.length > 0 ||
       bodies.some((b) => b.heat) ||
       settings.molecularForceEnabled;
-    if (isThermal) setRightTab('analysis');
+    if (isThermal || hasWaves(worldRef.current)) setRightTab('analysis');
     setEnergyHistory([]);
     syncAnalysis(false);
   };
@@ -194,6 +200,8 @@ export default function App() {
       world.heatLinks = world.heatLinks.filter((l) => l.id !== sel.id);
     } else if (sel.kind === 'thruster') {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
+    } else if (isWaveSelection(sel)) {
+      removeWaveItem(world, sel.id);
     }
     setSelection(null);
     handleWorldMutated();
@@ -304,14 +312,16 @@ export default function App() {
                   sel?.kind === 'heat-link' ||
                   sel?.kind === 'circuit' ||
                   sel?.kind === 'circuit-part' ||
-                  sel?.kind === 'field-region';
+                  sel?.kind === 'field-region' ||
+                  isWaveSelection(sel);
                 // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
                 const staysInAnalysis =
                   rightTab === 'analysis' &&
                   (sel?.kind === 'particle' ||
                     sel?.kind === 'body' ||
                     sel?.kind === 'gas-box' ||
-                    sel?.kind === 'cylinder');
+                    sel?.kind === 'cylinder' ||
+                    sel?.kind === 'wave-observer');
                 if (sel && !staysInAnalysis && (activeTool === 'select' || wasJustMade)) {
                   setRightTab('inspector');
                 }
@@ -394,7 +404,9 @@ export default function App() {
                 selectedKind={
                   selection?.kind === 'circuit' ||
                   selection?.kind === 'circuit-part' ||
-                  selection?.kind === 'cylinder'
+                  selection?.kind === 'cylinder' ||
+                  selection?.kind === 'wave-line' ||
+                  selection?.kind === 'wave-tank'
                     ? selection.kind
                     : selectedEntryKind
                 }

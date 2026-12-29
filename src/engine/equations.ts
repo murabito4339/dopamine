@@ -22,10 +22,11 @@ import { computeBodyInertia } from './rigidBodyUtils';
 import { measureTotals } from './totals';
 import { INKS } from './palette';
 import type { Circuit, Particle, Vec2, WallCurve, WorldState } from './types';
+import { waveEquations } from './waveEquations';
 
 export interface EquationEntry {
   id: string;
-  kind: 'particle' | 'body' | 'circuit' | 'circuit-part' | 'cylinder';
+  kind: 'particle' | 'body' | 'circuit' | 'circuit-part' | 'cylinder' | 'wave-line' | 'wave-tank';
   label: string;
   color: string;
   latex: string;
@@ -342,6 +343,7 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     totalEnergy: totals.energy,
     hasNonConservativeForces,
     equations: [
+      ...waveEquations(world).map((eq) => ({ ...eq, color: INKS.blue })),
       ...cylinderEqs,
       ...heatEqs,
       ...particleEqs,

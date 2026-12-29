@@ -25,9 +25,11 @@ const SERIES = [
 ] as const;
 
 const isCircuit = ({ kind }: EquationEntry) => kind === 'circuit' || kind === 'circuit-part';
+const isWave = ({ kind }: EquationEntry) => kind === 'wave-line' || kind === 'wave-tank';
 
 function titleOf(equations: readonly EquationEntry[]): string {
   if (equations.length > 0 && equations.every(isCircuit)) return '回路の式';
+  if (equations.some(isWave)) return equations.every(isWave) ? '波の式' : '波の式と運動方程式';
   return equations.some((eq) => eq.kind === 'cylinder') ? '気体の式と運動方程式' : '運動方程式';
 }
 

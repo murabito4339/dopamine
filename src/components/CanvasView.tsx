@@ -73,10 +73,25 @@ import type {
   TorsionSpring,
   Vec2,
   WallCurve,
+  WaveTank,
   WorldState,
   GearLink,
   Slider,
 } from '../engine/types';
+import {
+  createWaveLine,
+  createWaveObserver,
+  createWaveRegion,
+  createWaveSource,
+  createWaveTank,
+  MIN_LINE_LENGTH,
+  MIN_TANK_SIZE,
+  moveWaveItem,
+  OBSERVER_COLORS,
+  PIPE_RADIUS,
+  removeWaveItem,
+  tankAt,
+} from '../engine/waves';
 import {
   CurrentFlow,
   drawWorld,
@@ -113,7 +128,20 @@ export type Selection =
   | { kind: 'circuit'; id: string }
   | { kind: 'circuit-part'; id: string }
   | { kind: 'field-region'; id: string }
+  | { kind: WaveItemKind; id: string }
   | null;
+
+/** 波の要素。設定は、どれも WaveEditor で変える */
+export type WaveItemKind =
+  | 'wave-line'
+  | 'wave-tank'
+  | 'wave-source'
+  | 'wave-region'
+  | 'wave-observer';
+
+export const isWaveSelection = (
+  sel: Selection
+): sel is { kind: WaveItemKind; id: string } => sel !== null && sel.kind.startsWith('wave-');
 
 /** 気体の入れ物を置くツール */
 type GasContainer = 'cylinder' | 'cylinder-closed' | 'vessel';
@@ -320,11 +348,16 @@ export function CanvasView({
     currentWorld: Vec2;
   } | null>(null);
 
-  /** 直線を引くドラッグ。container があれば、壁ではなく気体の入れ物を置く */
-  const wallDrawingRef = useRef<{ start: Vec2; end: Vec2; container?: GasContainer } | null>(null);
-  /** 気体の箱・区切った場: 範囲を決めるドラッグ */
+  /** 直線を引くドラッグ。container があれば気体の入れ物、wave があれば波の要素を、壁の代わりに置く */
+  const wallDrawingRef = useRef<{
+    start: Vec2;
+    end: Vec2;
+    container?: GasContainer;
+    wave?: 'wave-string' | 'wave-pipe' | 'wave-source';
+  } | null>(null);
+  /** 気体の箱・区切った場・水面・浅い所: 範囲を決めるドラッグ */
   const areaDrawingRef = useRef<{
-    type: 'gas-box' | 'field-region';
+    type: 'gas-box' | 'field-region' | 'wave-tank' | 'wave-region';
     start: Vec2;
     end: Vec2;
   } | null>(null);
@@ -334,6 +367,7 @@ export function CanvasView({
   const circuitDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
   const cylinderDraggingRef = useRef<{ id: string; last: Vec2 } | null>(null);
   const regionDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
+  const waveDraggingRef = useRef<{ id: string; last: Vec2 } | null>(null);
   /** 置いている途中の回路の部品。端は方眼に合わせてある */
   const partDrawingRef = useRef<{ kind: PartKind; start: Vec2; end: Vec2 } | null>(null);
   /** ドラッグ中の回路の部品の端。どれも同じだけ動かす */
@@ -594,6 +628,7 @@ export function CanvasView({
           selectedCircuitId: sel?.kind === 'circuit' ? sel.id : null,
           selectedPartId: sel?.kind === 'circuit-part' ? sel.id : null,
           selectedRegionId: sel?.kind === 'field-region' ? sel.id : null,
+          selectedWaveId: isWaveSelection(sel) ? sel.id : null,
           hoveredParticleId: hoveredParticleIdRef.current,
           hoveredBodyId: hoveredBodyIdRef.current,
           connectStartId: connectingRef.current?.start.id ?? null,
@@ -941,6 +976,54 @@ export function CanvasView({
     return null;
   };
 
+  /** 水面と浅い所は、輪郭をクリックして選ぶ。選んだ後は、中をドラッグしても動かせる */
+  const hitTestWave = (at: Vec2): { kind: WaveItemKind; id: string } | null => {
+    const { waveLines, waveTanks } = worldRef.current;
+    const px = 1 / cameraRef.current.pixelsPerMeter;
+    const isNear = (p: Vec2) => Math.hypot(p.x - at.x, p.y - at.y) <= 13 * px;
+    const isChosen = (id: string) => isWaveSelection(selection) && selection.id === id;
+    const tanks = [...waveTanks].reverse();
+    for (const tank of tanks) {
+      const observer = tank.observers.find(isNear);
+      if (observer) return { kind: 'wave-observer', id: observer.id };
+      const source = tank.sources.find((s) => {
+        if (s.kind === 'point') return isNear(s);
+        const [dx, dy] = [(Math.cos(s.angle) * s.length) / 2, (Math.sin(s.angle) * s.length) / 2];
+        return distPointToSegment(at.x, at.y, s.x - dx, s.y - dy, s.x + dx, s.y + dy) <= 11 * px;
+      });
+      if (source) return { kind: 'wave-source', id: source.id };
+    }
+    const line = waveLines.find((l) => {
+      const reach = l.kind === 'pipe' ? PIPE_RADIUS + 8 * px : 16 * px;
+      return distPointToSegment(at.x, at.y, l.x, l.y, l.x + l.length, l.y) <= reach;
+    });
+    if (line) return { kind: 'wave-line', id: line.id };
+    /** 輪郭までの距離。中なら負 */
+    const isHit = (id: string, outside: number) =>
+      Math.abs(outside) <= 9 * px || (isChosen(id) && outside < 0);
+    for (const tank of tanks) {
+      const region = [...tank.regions].reverse().find((r) => {
+        const [cos, sin] = [Math.cos(r.angle), Math.sin(r.angle)];
+        const [dx, dy] = [at.x - r.x, at.y - r.y];
+        const outside =
+          r.shape.kind === 'circle'
+            ? Math.hypot(dx, dy) - r.shape.radius
+            : Math.max(
+                Math.abs(dx * cos + dy * sin) - r.shape.width / 2,
+                Math.abs(dy * cos - dx * sin) - r.shape.height / 2
+              );
+        return isHit(r.id, outside);
+      });
+      if (region) return { kind: 'wave-region', id: region.id };
+      const outside = Math.max(
+        Math.abs(at.x - tank.x - tank.width / 2) - tank.width / 2,
+        Math.abs(at.y - tank.y - tank.height / 2) - tank.height / 2
+      );
+      if (isHit(tank.id, outside)) return { kind: 'wave-tank', id: tank.id };
+    }
+    return null;
+  };
+
   const hitTestCurveId = (sx: number, sy: number): string | null => {
     const { width, height } = sizeRef.current;
     const cam = cameraRef.current;
@@ -1281,6 +1364,89 @@ export function CanvasView({
     world.gasBoxes.push(box);
     addGasParticles(world, box, Math.min(DEFAULT_GAS_COUNT, gasBoxCapacity(box)), DEFAULT_KT);
     onSelect({ kind: 'gas-box', id: box.id });
+    onWorldMutated();
+  };
+
+  const addWaveLine = (kind: 'string' | 'pipe', from: Vec2, to: Vec2) => {
+    const isDragged = Math.abs(to.x - from.x) >= MIN_LINE_LENGTH;
+    const length = isDragged ? Math.abs(to.x - from.x) : 3;
+    const x = isDragged ? Math.min(from.x, to.x) : from.x - length / 2;
+    const line = createWaveLine(newId('wl'), x, from.y, length, {
+      kind,
+      ...(kind === 'string'
+        ? {
+            pulses: [
+              { shape: 'hump', center: length / 4, width: length / 4, amplitude: 0.25, direction: 'right' },
+            ],
+          }
+        : {
+            left: 'free',
+            damping: 0.1,
+            // 2 番目に低い共鳴の振動数で鳴らす
+            source: { amplitude: 0.03, frequency: Number((3 / (4 * length)).toFixed(3)) },
+          }),
+    });
+    worldRef.current.waveLines.push(line);
+    onSelect({ kind: 'wave-line', id: line.id });
+    onWorldMutated();
+  };
+
+  const addWaveTank = (from: Vec2, to: Vec2): WaveTank => {
+    let [width, height] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
+    let [x, y] = [Math.min(from.x, to.x), Math.min(from.y, to.y)];
+    if (Math.max(width, height) < MIN_TANK_SIZE) {
+      [width, height] = [4, 3];
+      [x, y] = [from.x - width / 2, from.y - height / 2];
+    }
+    const tank = createWaveTank(
+      newId('wt'),
+      x,
+      y,
+      Math.max(MIN_TANK_SIZE, width),
+      Math.max(MIN_TANK_SIZE, height)
+    );
+    worldRef.current.waveTanks.push(tank);
+    onSelect({ kind: 'wave-tank', id: tank.id });
+    onWorldMutated();
+    return tank;
+  };
+
+  /** 波源・浅い所・観測点を置く水面。その場所になければ、標準の大きさで作る */
+  const waveTankFor = (at: Vec2): WaveTank => tankAt(worldRef.current, at) ?? addWaveTank(at, at);
+
+  const addWaveSource = (from: Vec2, to: Vec2) => {
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const id = newId('ws');
+    waveTankFor(from).sources.push(
+      length < 0.15
+        ? createWaveSource(id, from.x, from.y)
+        : createWaveSource(id, (from.x + to.x) / 2, (from.y + to.y) / 2, {
+            kind: 'line',
+            length,
+            angle: Math.atan2(to.y - from.y, to.x - from.x),
+          })
+    );
+    onSelect({ kind: 'wave-source', id });
+    onWorldMutated();
+  };
+
+  const addWaveRegion = (from: Vec2, to: Vec2) => {
+    let [width, height] = [Math.abs(to.x - from.x), Math.abs(to.y - from.y)];
+    let [x, y] = [(from.x + to.x) / 2, (from.y + to.y) / 2];
+    if (Math.min(width, height) < MIN_REGION_SIZE) [width, height, x, y] = [1.2, 1.2, from.x, from.y];
+    const tank = waveTankFor({ x, y });
+    const id = newId('wr');
+    tank.regions.push(createWaveRegion(id, x, y, { kind: 'rect', width, height }, tank.speed / 2));
+    onSelect({ kind: 'wave-region', id });
+    onWorldMutated();
+  };
+
+  const addWaveObserver = (at: Vec2) => {
+    const tank = waveTankFor(at);
+    const id = newId('wo');
+    const color = OBSERVER_COLORS[tank.observers.length % OBSERVER_COLORS.length];
+    tank.observers.push(createWaveObserver(id, at.x, at.y, { color }));
+    onSelect({ kind: 'wave-observer', id });
     onWorldMutated();
   };
 
@@ -1772,6 +1938,13 @@ export function CanvasView({
         world.curves = world.curves.filter((c) => c.id !== hitCurveId);
         if (selection?.kind === 'curve' && selection.id === hitCurveId) onSelect(null);
         onWorldMutated();
+        return;
+      }
+      const hitWave = hitTestWave(worldPos);
+      if (hitWave) {
+        removeWaveItem(world, hitWave.id);
+        onSelect(null);
+        onWorldMutated();
       }
       return;
     }
@@ -1795,7 +1968,26 @@ export function CanvasView({
       return;
     }
 
-    if (activeTool === 'gas-box' || activeTool === 'field-region') {
+    if (
+      activeTool === 'wave-string' ||
+      activeTool === 'wave-pipe' ||
+      activeTool === 'wave-source'
+    ) {
+      wallDrawingRef.current = { start: worldPos, end: worldPos, wave: activeTool };
+      return;
+    }
+
+    if (activeTool === 'wave-observer') {
+      addWaveObserver(worldPos);
+      return;
+    }
+
+    if (
+      activeTool === 'gas-box' ||
+      activeTool === 'field-region' ||
+      activeTool === 'wave-tank' ||
+      activeTool === 'wave-region'
+    ) {
       areaDrawingRef.current = { type: activeTool, start: worldPos, end: worldPos };
       return;
     }
@@ -1940,6 +2132,13 @@ export function CanvasView({
       return;
     }
 
+    const hitWave = hitTestWave(worldPos);
+    if (hitWave) {
+      onSelect(hitWave);
+      waveDraggingRef.current = { id: hitWave.id, last: worldPos };
+      return;
+    }
+
     onSelect(null);
     startPanning(screen);
   };
@@ -2078,6 +2277,15 @@ export function CanvasView({
         region.y = worldPos.y + regionDrag.offset.y;
         onWorldMutated();
       }
+      return;
+    }
+
+    const waveDrag = waveDraggingRef.current;
+    if (waveDrag) {
+      const [dx, dy] = [worldPos.x - waveDrag.last.x, worldPos.y - waveDrag.last.y];
+      moveWaveItem(worldRef.current, waveDrag.id, dx, dy);
+      waveDrag.last = worldPos;
+      onWorldMutated();
       return;
     }
 
@@ -2282,12 +2490,15 @@ export function CanvasView({
       const { type, start } = areaDrawingRef.current;
       areaDrawingRef.current = null;
       if (type === 'gas-box') addGasBox(start, worldPos);
+      else if (type === 'wave-tank') addWaveTank(start, worldPos);
+      else if (type === 'wave-region') addWaveRegion(start, worldPos);
       else addFieldRegion(start, worldPos);
     }
     pistonDraggingRef.current = null;
     circuitDraggingRef.current = null;
     cylinderDraggingRef.current = null;
     regionDraggingRef.current = null;
+    waveDraggingRef.current = null;
     if (partDrawingRef.current) {
       const { kind, start } = partDrawingRef.current;
       partDrawingRef.current = null;
@@ -2296,9 +2507,13 @@ export function CanvasView({
     partDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
-      const { start, container } = wallDrawingRef.current;
+      const { start, container, wave } = wallDrawingRef.current;
       wallDrawingRef.current = null;
-      if (container) {
+      if (wave === 'wave-source') {
+        addWaveSource(start, worldPos);
+      } else if (wave) {
+        addWaveLine(wave === 'wave-pipe' ? 'pipe' : 'string', start, worldPos);
+      } else if (container) {
         addCylinder(start, worldPos, container);
       } else if (Math.hypot(worldPos.x - start.x, worldPos.y - start.y) >= 0.08) {
         const id = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;

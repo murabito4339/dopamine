@@ -37,6 +37,7 @@ import {
   getToothedDiscs,
   type ToothedDisc,
 } from './mechanisms';
+import { drawWaveLines, drawWaveMarks, drawWaveTanks } from './waves';
 import {
   drawArrow,
   drawHaloText,
@@ -88,6 +89,8 @@ export interface RenderOptions {
   selectedCircuitId?: string | null;
   selectedPartId?: string | null;
   selectedRegionId?: string | null;
+  /** 弦・気柱・水面と、水面の上のもの */
+  selectedWaveId?: string | null;
   /** 速度ツールでねらっている物体。速さの数値を添える */
   aimedId?: string | null;
   hoveredParticleId: string | null;
@@ -620,11 +623,13 @@ export function drawWorld(
     drawGrid(ctx, cam, width, height);
   }
 
+  const view = { cam, width, height };
+  drawWaveTanks(ctx, world, options.selectedWaveId, options.showLabels, view);
+
   const legend = options.showFields ? drawFields(ctx, world, cam, width, height) : [];
   if (options.showFields) {
     drawFieldRegions(ctx, world, options.selectedRegionId, cam, width, height);
   }
-  const view = { cam, width, height };
   const spacing = options.showEquipotentials ? drawEquipotentials(ctx, world, view) : null;
   const hasElectric = options.showFieldLines && drawElectricLines(ctx, world, view);
   const hasMagnetic = options.showFieldLines && drawWireLines(ctx, world, view);
@@ -686,6 +691,8 @@ export function drawWorld(
   drawPipes(ctx, world, options.selectedPipeId, options.showLabels, view);
   drawHeatLinks(ctx, world, options.selectedHeatLinkId, options.showLabels, view);
 
+  drawWaveLines(ctx, world, options.selectedWaveId, options.showLabels, view);
+
   // 3. 曲線台（ramp） & レール拘束（rail）
   for (const c of world.curves) {
     if (c.points.length < 2) continue;
@@ -742,6 +749,8 @@ export function drawWorld(
 
     ctx.restore();
   }
+
+  drawWaveMarks(ctx, world, options.selectedWaveId, options.showLabels, view);
 
   // 4. スライダーの溝・ベルト・剛体（歯車）
   for (const sl of world.sliders) {
