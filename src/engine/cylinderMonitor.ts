@@ -77,7 +77,8 @@ export class CylinderMonitor {
           : g.bath?.coolingTemperature !== undefined && track.wasShrinking && !isShrinking;
         track.wasShrinking = isShrinking;
         track.laps = c.cycle?.laps ?? 0;
-        if (isLapDone) finishLap(track, g, world.time);
+        // コマの終わりの値で区切ると、次の周の分が混ざり、熱効率が上限を超えることがある
+        if (isLapDone) finishLap(track, c.cycle?.lapEnd ?? g, world.time);
       });
     }
   }
@@ -87,7 +88,11 @@ export class CylinderMonitor {
   }
 }
 
-function finishLap(track: Track, g: GasChamber, time: number): void {
+function finishLap(
+  track: Track,
+  g: Pick<GasChamber, 'heatIn' | 'heatOut' | 'work'>,
+  time: number
+): void {
   const start = track.lapStart;
   if (start) {
     track.lap = {

@@ -104,7 +104,9 @@ class CylinderUnit {
   /** いまの過程の残り時間 (s) */
   private remainingTime(): number {
     const { period, stageTime } = this.c.cycle!;
-    return Math.max(this.dt, period / this.stages.length - stageTime);
+    const rest = period / this.stages.length - stageTime;
+    // 最後のサブステップで、過程の終わりの体積にちょうど届かせる
+    return rest < this.dt * 1.5 ? this.dt : rest;
   }
 
   finish(): void {
@@ -185,7 +187,10 @@ class CylinderUnit {
     if (cycle.stageTime < length - this.dt / 2) return;
     cycle.stageTime = 0;
     cycle.stage = (cycle.stage + 1) % this.stages.length;
-    if (cycle.stage === 0) cycle.laps++;
+    if (cycle.stage === 0) {
+      cycle.laps++;
+      cycle.lapEnd = { heatIn: g.heatIn, heatOut: g.heatOut, work: g.work };
+    }
   }
 
   private exchangeHeat(g: GasChamber, k: number, isShrinking: boolean): void {

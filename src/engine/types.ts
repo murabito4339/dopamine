@@ -297,6 +297,8 @@ export interface GasCycle {
   stage: number;
   stageTime: number;
   laps: number;
+  /** 直前の周が終わった瞬間の、熱と仕事の合計 (J)（計算が自動で更新する） */
+  lapEnd?: { heatIn: number; heatOut: number; work: number };
 }
 
 /**

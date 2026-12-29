@@ -358,6 +358,7 @@ export function restartCycle(world: WorldState, c: Cylinder): void {
   c.cycle.stage = 0;
   c.cycle.stageTime = 0;
   c.cycle.laps = 0;
+  delete c.cycle.lapEnd;
   const g = c.chambers[0];
   Object.assign(g, { heatIn: 0, heatOut: 0, work: 0, heatRate: 0 });
   piston.motionType = 'kinematic';
