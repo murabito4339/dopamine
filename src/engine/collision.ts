@@ -1,6 +1,7 @@
 import { collideBodyWithPolyline } from './polylineCollision';
 import { computeBodyInertia, getLocalVertices, getWorldVertices } from './rigidBodyUtils';
-import type { Particle, RigidBody, Vec2, WallLine, WorldState } from './types';
+import type { SolidWall } from './subsystems';
+import type { Particle, RigidBody, Vec2, WorldState } from './types';
 
 export const PARTICLE_METERS_PER_PX = 1 / 130;
 
@@ -632,7 +633,7 @@ function findNearbyParticles(particles: readonly Particle[]): [number, number][]
  * （質点と壁・曲線台の衝突は solver.ts で個別に処理する）
  * walls は剛体が当たる直線の壁で、気体の箱の壁も含む。
  */
-export function resolveAllCollisions(world: WorldState, walls: readonly WallLine[]): void {
+export function resolveAllCollisions(world: WorldState, walls: readonly SolidWall[]): void {
   const { particles, bodies, curves, settings } = world;
   const particleActors = particles.map(makeParticleActor);
   const bodyActors = bodies.map(makeRigidBodyActor);
@@ -750,6 +751,7 @@ export function resolveAllCollisions(world: WorldState, walls: readonly WallLine
   for (let i = 0; i < bodies.length; i++) {
     if (bodyActors[i].invMass === 0) continue;
     for (const w of walls) {
+      if (w.ignoredIds?.includes(bodies[i].id)) continue;
       const line = [
         { x: w.x1, y: w.y1 },
         { x: w.x2, y: w.y2 },

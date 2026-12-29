@@ -1,3 +1,4 @@
+import { chamberLabel, findCylinderOf } from './cylinders';
 import { EntityIndex, linkEndLabel } from './links';
 import { MIN_SEPARATION, partName } from './networks';
 import type {
@@ -55,14 +56,21 @@ const findCapacitor = (world: WorldState, id: string) => {
   return part?.kind === 'capacitor' ? part : undefined;
 };
 
-/** 分けられるもの。質点か、動ける長方形の剛体。ふちに巻いたコイルは切れないので、その枠は除く */
+const findChamber = (world: WorldState, { cylinderId, chamber }: { cylinderId: string; chamber: number }) =>
+  world.cylinders.find((c) => c.id === cylinderId)?.chambers[chamber];
+
+/** 固定してある剛体か */
+export const isHeld = (world: WorldState, id: string): boolean =>
+  world.bodies.find((b) => b.id === id)?.motionType === 'static';
+
+/** 分けられるもの。質点か、動ける長方形の剛体。ふちに巻いたコイルの枠と、ピストンは切れないので除く */
 export function findSplittable(world: WorldState, id: string): Particle | RigidBody | null {
   const particle = world.particles.find((p) => p.id === id);
   if (particle) return particle.isFixed ? null : particle;
   const body = world.bodies.find((b) => b.id === id);
   if (body?.motionType !== 'dynamic' || body.shape.kind !== 'rect') return null;
   const hasLoop = allConductors(world).some((c) => c.targetId === id && c.turnsWithBody);
-  return hasLoop ? null : body;
+  return hasLoop || findCylinderOf(world, id) ? null : body;
 }
 
 /** まだ起きておらず、相手も残っているか */
@@ -76,6 +84,10 @@ export function isPending(world: WorldState, event: WorldEvent): boolean {
       return findSwitch(world, action.circuitId) !== undefined;
     case 'plates':
       return findCapacitor(world, action.partId) !== undefined;
+    case 'heater':
+      return findChamber(world, action) !== undefined;
+    case 'release':
+      return isHeld(world, action.targetId);
     case 'split':
       return findSplittable(world, action.targetId) !== null;
   }
@@ -112,6 +124,8 @@ const ACTION_LABELS: Record<EventAction['kind'], string> = {
   remove: '接続を外した',
   switch: 'スイッチの切り替え',
   plates: '極板の移動',
+  heater: 'ヒーターの切り替え',
+  release: '固定を外した',
   split: '分裂',
 };
 
@@ -126,6 +140,12 @@ function perform(world: WorldState, action: EventAction): void {
   } else if (action.kind === 'plates') {
     const capacitor = findCapacitor(world, action.partId);
     if (capacitor) capacitor.targetSeparation = Math.max(MIN_SEPARATION, action.separation);
+  } else if (action.kind === 'heater') {
+    const chamber = findChamber(world, action);
+    if (chamber) chamber.heaterPower = action.power;
+  } else if (action.kind === 'release') {
+    const body = world.bodies.find((b) => b.id === action.targetId);
+    if (body) Object.assign(body, { motionType: 'dynamic', vx: 0, vy: 0, omega: 0 });
   } else {
     split(world, action);
   }
@@ -271,6 +291,15 @@ function nextLabel(items: readonly { label: string }[]): string {
 
 /** 「紐 P1–P2 を切る」のような、することの説明 */
 export function describeAction(world: WorldState, action: EventAction): string {
+  if (action.kind === 'heater') {
+    const cylinder = world.cylinders.find((c) => c.id === action.cylinderId);
+    const name = cylinder ? chamberLabel(world, cylinder, action.chamber) : '消した気体';
+    return action.power === 0 ? `${name} のヒーターを切る` : `${name} のヒーターを ${action.power} W にする`;
+  }
+  if (action.kind === 'release') {
+    const label = world.bodies.find((b) => b.id === action.targetId)?.label ?? '?';
+    return `B${label} の固定を外す`;
+  }
   if (action.kind === 'plates') {
     const capacitor = findCapacitor(world, action.partId);
     const name = capacitor ? partName(capacitor) : 'コンデンサー';

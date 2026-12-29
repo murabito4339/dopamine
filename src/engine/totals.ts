@@ -10,6 +10,8 @@ export interface WorldTotals {
   potential: number;
   /** 位置エネルギーのうち弾性の分 */
   elastic: number;
+  /** 位置エネルギーのうち、気体の内部エネルギーの分 */
+  internal: number;
   energy: number;
   momentumX: number;
   momentumY: number;
@@ -53,11 +55,13 @@ export function measureTotals(ctx: ForceContext): WorldTotals {
 
   let potential = 0;
   let elastic = 0;
+  let internal = 0;
   for (const law of FORCE_LAWS) {
     if (!law.potential || !law.isActive(ctx)) continue;
     const v = law.potential(ctx);
     potential += v;
     if (law.isElastic) elastic += v;
+    if (law.isThermal) internal += v;
   }
 
   return {
@@ -65,6 +69,7 @@ export function measureTotals(ctx: ForceContext): WorldTotals {
     rotational,
     potential,
     elastic,
+    internal,
     energy: kinetic + potential,
     momentumX,
     momentumY,

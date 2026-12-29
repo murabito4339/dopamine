@@ -1,4 +1,5 @@
 import { CircuitMonitor } from './circuitMonitor';
+import { CylinderMonitor } from './cylinderMonitor';
 import { fireDueEvents, secondsToNextEvent } from './events';
 import type { ForceContext } from './forces';
 import { GasMonitor } from './gasMonitor';
@@ -47,6 +48,7 @@ export class RunRecorder {
   readonly history = new StateHistory(HISTORY_FRAMES);
   readonly gas = new GasMonitor();
   readonly circuits = new CircuitMonitor();
+  readonly cylinders = new CylinderMonitor();
   private readonly probe = new ForceProbe();
   private start: WorldTotals;
   private latest: WorldTotals;
@@ -70,6 +72,7 @@ export class RunRecorder {
     this.history.clear();
     this.gas.reset();
     this.circuits.reset();
+    this.cylinders.reset();
     this.rebase(world);
   }
 
@@ -155,6 +158,7 @@ export class RunRecorder {
     this.history.record(world);
     this.gas.record(world, probe, dt);
     this.circuits.record(world);
+    this.cylinders.record(world);
 
     const ctx = contextOf(world);
     for (const key of QUANTITY_KEYS) {

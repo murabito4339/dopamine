@@ -2,6 +2,7 @@ import type { ForceBuffer, ForceContext, ForceLaw } from './core';
 import { ELECTROMAGNETIC_LAWS } from './electromagnetism';
 import { MECHANICS_LAWS } from './mechanics';
 import { FRAME_LAWS } from './referenceFrame';
+import { THERMODYNAMIC_LAWS } from './thermodynamics';
 
 /**
  * 力の法則 (ForceLaw) の一覧。分野ごとのファイルに分かれている。
@@ -12,6 +13,7 @@ import { FRAME_LAWS } from './referenceFrame';
 export const FORCE_LAWS: readonly ForceLaw[] = [
   ...MECHANICS_LAWS,
   ...ELECTROMAGNETIC_LAWS,
+  ...THERMODYNAMIC_LAWS,
   ...FRAME_LAWS,
 ];
 
@@ -38,6 +40,6 @@ export function hasNonConservativeForce(ctx: ForceContext): boolean {
   return FORCE_LAWS.some(
     (law) =>
       law.isActive(ctx) &&
-      ((!law.potential && !law.isWorkless) || law.isDissipative?.(ctx) === true)
+      ((!law.potential && !law.isWorkless && !law.isAccountedElsewhere) || law.isDissipative?.(ctx) === true)
   );
 }

@@ -8,7 +8,7 @@ import {
 import { loadRatio } from '../engine/breakage';
 import type { CircuitMonitor } from '../engine/circuitMonitor';
 import { pulleyPath } from '../engine/constraints';
-import { findSplittable } from '../engine/events';
+import { findSplittable, isHeld } from '../engine/events';
 import { areDiscsTouching } from '../engine/joints';
 import { EntityIndex, linkEndLabel, linkTouches, sliderOffsets } from '../engine/links';
 import { PART_INFO, type PartOf } from '../engine/networks';
@@ -36,6 +36,7 @@ import { CircuitEditor } from './CircuitEditor';
 import { CircuitPartEditor } from './CircuitPartEditor';
 import { addEvent, EventList } from './EventList';
 import { FieldRegionEditor } from './FieldRegionEditor';
+import { CylinderEditor } from './CylinderEditor';
 import { GasBoxEditor } from './GasBoxEditor';
 import { CheckField, NumberField, Section, Segmented, SliderField } from './ui';
 
@@ -179,6 +180,10 @@ export function Inspector({
     selection?.kind === 'gas-box'
       ? world.gasBoxes.find((b) => b.id === selection.id) ?? null
       : null;
+  const cylinder =
+    selection?.kind === 'cylinder'
+      ? world.cylinders.find((c) => c.id === selection.id) ?? null
+      : null;
   const circuit =
     selection?.kind === 'circuit'
       ? world.circuits.find((c) => c.id === selection.id) ?? null
@@ -221,7 +226,9 @@ export function Inspector({
               closed: !(circuit ?? (part as PartOf<'switch'>)).closed,
             },
           }
-        : (particle && !particle.gasBoxId) || body
+        : body && isHeld(world, body.id)
+          ? { label: 'あとで固定を外す', action: { kind: 'release', targetId: body.id } }
+          : (particle && !particle.gasBoxId) || body
           ? findSplittable(world, selection.id) && {
               label: 'あとで分裂させる',
               action: {
@@ -343,6 +350,7 @@ export function Inspector({
     slider ||
     gear ||
     gasBox ||
+    cylinder ||
     circuit ||
     part ||
     region ||
@@ -366,6 +374,10 @@ export function Inspector({
       : 'ベルト'
     : gasBox
     ? '気体の箱'
+    : cylinder
+    ? cylinder.isClosed
+      ? '仕切りのある容器'
+      : 'シリンダー'
     : circuit
     ? '回路'
     : part
@@ -1213,6 +1225,14 @@ export function Inspector({
         )}
 
         {gasBox && <GasBoxEditor world={world} box={gasBox} onMutate={onMutateWorld} />}
+        {cylinder && (
+          <CylinderEditor
+            world={world}
+            cylinder={cylinder}
+            onMutate={onMutateWorld}
+            onSchedule={schedule}
+          />
+        )}
         {circuit && (
           <CircuitEditor
             world={world}

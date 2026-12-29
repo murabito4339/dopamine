@@ -1,4 +1,14 @@
 import { createCircuit } from './circuits';
+import {
+  ATMOSPHERE,
+  balancedPressure,
+  createChamber,
+  createCylinder,
+  createPiston,
+  GAS_CONSTANT,
+  PISTON_THICKNESS,
+  restartCycle,
+} from './cylinders';
 import { createFieldRegion } from './fields';
 import { createFieldSettings } from './fieldSettings';
 import { defaultSpec, type PartOf } from './networks';
@@ -8,9 +18,12 @@ import type {
   Circuit,
   CircuitPart,
   Conductor,
+  Cylinder,
   FieldRegion,
   FieldSettings,
   GasBox,
+  GasChamber,
+  GasCycle,
   HingeJoint,
   Particle,
   PartKind,
@@ -325,6 +338,61 @@ export function part<K extends PartKind>(
 /** 点を順に結ぶ導線 */
 export const wires = (id: string, ...points: Point[]): CircuitPart[] =>
   points.slice(1).map((to, i) => part(`${id}_${i + 1}`, 'wire', points[i], to));
+
+interface CylinderParts {
+  cylinder: Cylinder;
+  piston: RigidBody;
+}
+
+/**
+ * ピストンの付いた筒。(x, y) は底の中心で、標準は上向き。ピストンの id は `${id}_piston`。
+ * gas は底側の気体の長さ (m)、mass はピストンの質量、pressure は始めの圧力 (Pa)。
+ * pressure を省くと、ピストンがちょうどつり合う圧力になる。chambers には、部屋ごとに変えたい値を書く
+ */
+export function cylinder(
+  id: string,
+  x: number,
+  y: number,
+  {
+    gas = 0.6,
+    mass = 10,
+    pressure,
+    piston: look = {},
+    chambers = [],
+    ...opt
+  }: Partial<Omit<Cylinder, 'chambers' | 'pistonIds'>> & {
+    gas?: number;
+    mass?: number;
+    pressure?: number;
+    piston?: Partial<RigidBody>;
+    chambers?: Partial<GasChamber>[];
+  } = {}
+): CylinderParts {
+  const made = createCylinder(id, x, y, opt);
+  const piston = { ...createPiston(`${id}_piston`, made, gas, mass), ...look };
+  const p = pressure ?? (made.isClosed ? ATMOSPHERE : balancedPressure(made, mass, G0));
+  const lengths = made.isClosed ? [gas, made.length - gas - PISTON_THICKNESS] : [gas];
+  made.pistonIds = [piston.id];
+  made.chambers = lengths.map((length, k) => {
+    const g = { ...createChamber(0), ...chambers[k] };
+    // 物質量を書かなければ、圧力・体積・温度から決める
+    if (chambers[k]?.amount === undefined) {
+      g.amount = (p * length * made.area) / (GAS_CONSTANT * g.temperature);
+    }
+    return g;
+  });
+  return { cylinder: made, piston };
+}
+
+/** 決まった順に状態を変えるサイクルを付ける。体積は m³、圧力は Pa、温度は K */
+export function withCycle(
+  { cylinder: c, piston }: CylinderParts,
+  cycle: Pick<GasCycle, 'kind' | 'high' | 'low' | 'minVolume' | 'maxVolume' | 'period'>
+): CylinderParts {
+  c.cycle = { ...cycle, stage: 0, stageTime: 0, laps: 0 };
+  restartCycle(world({ cylinders: [c], bodies: [piston] }), c);
+  return { cylinder: c, piston };
+}
 
 /** 区切った場。(x, y) は範囲の中心。省略すると、磁場も電場も 0 */
 export const fieldRegion = (

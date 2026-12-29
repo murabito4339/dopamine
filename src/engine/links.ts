@@ -1,3 +1,4 @@
+import { allSliders, detachPiston, findCylinderOf, settlePistons } from './cylinders';
 import type {
   LinkEnds,
   Particle,
@@ -167,6 +168,7 @@ export function removeEntity(world: WorldState, kind: EntityKind, id: string): v
       (ts) => ts.aId !== id && ts.bId !== id && ts.centerId !== id
     );
   } else {
+    detachPiston(world, id);
     world.bodies = world.bodies.filter((b) => b.id !== id);
     world.hinges = world.hinges.filter((h) => h.bodyAId !== id && h.bodyBId !== id);
     world.gears = world.gears.filter((g) => g.bodyAId !== id && g.bodyBId !== id);
@@ -185,7 +187,7 @@ export function sliderOffsets(slider: Slider, point: Vec2): { along: number; acr
 /** 再生中につまんで動かす要素を、スライダーの直線と可動範囲の上へ戻す */
 export function keepOnSliders(world: WorldState, kind: EntityKind, id: string): void {
   const entities = new EntityIndex(world);
-  for (const sl of world.sliders) {
+  for (const sl of allSliders(world)) {
     if (!endIs(kind, id, sl.targetId, sl.targetLocal)) continue;
     const a = entities.anchor(sl.targetId, sl.targetLocal);
     if (!a) continue;
@@ -202,6 +204,8 @@ export function keepOnSliders(world: WorldState, kind: EntityKind, id: string): 
 
 /** 停止中に要素を動かしたとき、接続の長さや基準位置を新しい配置に合わせる */
 export function refitConnections(world: WorldState, kind: EntityKind, id: string): void {
+  const cylinder = kind === 'body' ? findCylinderOf(world, id) : undefined;
+  if (cylinder) settlePistons(world, cylinder);
   const entities = new EntityIndex(world);
   const span = (link: LinkEnds): number | null => {
     const a = entities.anchor(link.aId, link.aLocal);

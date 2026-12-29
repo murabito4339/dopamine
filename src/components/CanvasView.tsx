@@ -11,6 +11,21 @@ import { describeAction, isPending } from '../engine/events';
 import { createFieldRegion, isInRegion, MIN_REGION_SIZE } from '../engine/fields';
 import { areDiscsTouching } from '../engine/joints';
 import {
+  ATMOSPHERE,
+  balanceAmounts,
+  chamberSpans,
+  createChamber,
+  createCylinder,
+  createPiston,
+  cylinderPoint,
+  GAS_CONSTANT,
+  PISTON_THICKNESS,
+  pistonsOf,
+  positionOn,
+  removeCylinder,
+  ROOM_TEMPERATURE,
+} from '../engine/cylinders';
+import {
   addGasParticles,
   createGasBox,
   DEFAULT_KT,
@@ -43,6 +58,7 @@ import type {
   CircuitPart,
   Conductor,
   CurveMode,
+  Cylinder,
   HingeJoint,
   LinkEnds,
   Particle,
@@ -70,6 +86,7 @@ import {
   worldToScreen,
   type Camera,
 } from '../renderer/drawWorld';
+import { GasMotion } from '../renderer/cylinders';
 import { ForceScale } from '../renderer/forceArrows';
 import { partPath } from '../renderer/networks';
 import type { ToolType } from './tools';
@@ -87,6 +104,7 @@ export type Selection =
   | { kind: 'gear'; id: string }
   | { kind: 'thruster'; id: string }
   | { kind: 'gas-box'; id: string }
+  | { kind: 'cylinder'; id: string }
   | { kind: 'circuit'; id: string }
   | { kind: 'circuit-part'; id: string }
   | { kind: 'field-region'; id: string }
@@ -286,7 +304,8 @@ export function CanvasView({
     currentWorld: Vec2;
   } | null>(null);
 
-  const wallDrawingRef = useRef<{ start: Vec2; end: Vec2 } | null>(null);
+  /** 直線を引くドラッグ。closed があれば、壁ではなくシリンダーを置く */
+  const wallDrawingRef = useRef<{ start: Vec2; end: Vec2; closed?: boolean } | null>(null);
   /** 気体の箱・区切った場: 範囲を決めるドラッグ */
   const areaDrawingRef = useRef<{
     type: 'gas-box' | 'field-region';
@@ -297,6 +316,7 @@ export function CanvasView({
   const pistonDraggingRef = useRef<{ boxId: string; offset: number } | null>(null);
   /** ドラッグ中の回路図と、つかんだ点から中心までのずれ */
   const circuitDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
+  const cylinderDraggingRef = useRef<{ id: string; last: Vec2 } | null>(null);
   const regionDraggingRef = useRef<{ id: string; offset: Vec2 } | null>(null);
   /** 置いている途中の回路の部品。端は方眼に合わせてある */
   const partDrawingRef = useRef<{ kind: PartKind; start: Vec2; end: Vec2 } | null>(null);
@@ -404,6 +424,7 @@ export function CanvasView({
     let lastTime = performance.now();
     const forceScale = new ForceScale();
     const currentFlow = new CurrentFlow();
+    const gasMotion = new GasMotion();
     let scaledWorld: WorldState | null = null;
 
     const loop = (now: number) => {
@@ -522,6 +543,7 @@ export function CanvasView({
           forceScale.reset();
         }
         currentFlow.update(world);
+        gasMotion.update(world);
         const forces = flags.showForces ? recorder.getForces() : [];
 
         ctx.save();
@@ -531,6 +553,7 @@ export function CanvasView({
           showVectors: flags.showVectors || tool === 'velocity',
           aimedId: aimingRef.current?.id ?? null,
           currentFlow: flags.showCurrent ? currentFlow : null,
+          gasMotion,
           forces,
           pixelsPerNewton: forceScale.update(forces, sel?.id ?? null),
           selectedParticleId: sel?.kind === 'particle' ? sel.id : null,
@@ -544,6 +567,7 @@ export function CanvasView({
           selectedGearId: sel?.kind === 'gear' ? sel.id : null,
           selectedThrusterId: sel?.kind === 'thruster' ? sel.id : null,
           selectedGasBoxId: sel?.kind === 'gas-box' ? sel.id : null,
+          selectedCylinderId: sel?.kind === 'cylinder' ? sel.id : null,
           selectedCircuitId: sel?.kind === 'circuit' ? sel.id : null,
           selectedPartId: sel?.kind === 'circuit-part' ? sel.id : null,
           selectedRegionId: sel?.kind === 'field-region' ? sel.id : null,
@@ -835,6 +859,22 @@ export function CanvasView({
       if (side >= 0) return { id: box.id, isPiston: side === 0 };
     }
     return null;
+  };
+
+  /** シリンダーは、壁か気体をクリックして選ぶ */
+  const hitTestCylinder = (at: Vec2): Cylinder | null => {
+    const margin = 10 / cameraRef.current.pixelsPerMeter;
+    const world = worldRef.current;
+    return (
+      [...world.cylinders].reverse().find((c) => {
+        const s = positionOn(c, at);
+        const foot = cylinderPoint(c, s);
+        const side = Math.hypot(at.x - foot.x, at.y - foot.y);
+        if (s < -margin || s > c.length + margin || side > c.width / 2 + margin) return false;
+        const gasEnd = chamberSpans(c, pistonsOf(world, c)).at(-1)?.[1] ?? 0;
+        return s <= gasEnd || side >= c.width / 2 - margin;
+      }) ?? null
+    );
   };
 
   /** 区切った場は、輪郭をクリックして選ぶ。選んだ後は、中をドラッグしても動かせる */
@@ -1195,6 +1235,35 @@ export function CanvasView({
     world.gasBoxes.push(box);
     addGasParticles(world, box, Math.min(DEFAULT_GAS_COUNT, gasBoxCapacity(box)), DEFAULT_KT);
     onSelect({ kind: 'gas-box', id: box.id });
+    onWorldMutated();
+  };
+
+  const addCylinder = (from: Vec2, to: Vec2, isClosed: boolean) => {
+    const world = worldRef.current;
+    const reach = Math.hypot(to.x - from.x, to.y - from.y);
+    const isDragged = reach >= 0.4;
+    const length = isDragged ? Math.max(0.6, reach) : isClosed ? 2 : 1.4;
+    // 置くときは、15° きざみの向きにそろえる
+    const step = Math.PI / 12;
+    const angle = isDragged
+      ? Math.round(Math.atan2(to.y - from.y, to.x - from.x) / step) * step
+      : isClosed ? 0 : Math.PI / 2;
+    const start = isDragged || !isClosed ? from : { x: from.x - length / 2, y: from.y };
+    const c = createCylinder(newId('cy'), start.x, start.y, { angle, length, isClosed });
+    const position = isClosed ? (length - PISTON_THICKNESS) / 2 : length / 2;
+    const piston = createPiston(newId('b'), c, position, isClosed ? 5 : 10);
+    piston.label = nextBodyLabel();
+    c.pistonIds = [piston.id];
+    c.chambers = isClosed ? [createChamber(0), createChamber(0)] : [createChamber(0)];
+    world.bodies.push(piston);
+    world.cylinders.push(c);
+    if (isClosed) {
+      const amount = (ATMOSPHERE * position * c.area) / (GAS_CONSTANT * ROOM_TEMPERATURE);
+      for (const g of c.chambers) g.amount = amount;
+    } else {
+      balanceAmounts(world, c);
+    }
+    onSelect({ kind: 'cylinder', id: c.id });
     onWorldMutated();
   };
 
@@ -1566,6 +1635,13 @@ export function CanvasView({
         onWorldMutated();
         return;
       }
+      const hitCylinder = hitTestCylinder(worldPos);
+      if (hitCylinder) {
+        removeCylinder(world, hitCylinder.id, (id) => removeEntity(world, 'body', id));
+        onSelect(null);
+        onWorldMutated();
+        return;
+      }
       const hitBox = hitTestGasBox(screen.x, screen.y);
       if (hitBox) {
         removeGasBox(world, hitBox.id);
@@ -1607,6 +1683,11 @@ export function CanvasView({
 
     if (activeTool === 'electric-field' || activeTool === 'magnetic-field') {
       fieldDrawingRef.current = { type: activeTool, start: worldPos };
+      return;
+    }
+
+    if (activeTool === 'cylinder' || activeTool === 'cylinder-closed') {
+      wallDrawingRef.current = { start: worldPos, end: worldPos, closed: activeTool === 'cylinder-closed' };
       return;
     }
 
@@ -1706,6 +1787,13 @@ export function CanvasView({
     const hitTorsionId = hitTestTorsionId(screen.x, screen.y);
     if (hitTorsionId) {
       onSelect({ kind: 'torsion', id: hitTorsionId });
+      return;
+    }
+
+    const hitCylinder = hitTestCylinder(worldPos);
+    if (hitCylinder) {
+      onSelect({ kind: 'cylinder', id: hitCylinder.id });
+      cylinderDraggingRef.current = { id: hitCylinder.id, last: worldPos };
       return;
     }
 
@@ -1814,6 +1902,23 @@ export function CanvasView({
       const box = world.gasBoxes.find((b) => b.id === piston.boxId);
       if (box) {
         setPistonTarget(world, box, worldPos.x + piston.offset - box.x);
+        onWorldMutated();
+      }
+      return;
+    }
+
+    const cylinderDrag = cylinderDraggingRef.current;
+    if (cylinderDrag) {
+      const world = worldRef.current;
+      const c = world.cylinders.find((item) => item.id === cylinderDrag.id);
+      if (c) {
+        const [dx, dy] = [worldPos.x - cylinderDrag.last.x, worldPos.y - cylinderDrag.last.y];
+        for (const item of [c, ...pistonsOf(world, c)]) {
+          item.x += dx;
+          item.y += dy;
+        }
+        if (!isPlaying) for (const id of c.pistonIds) refitConnections(world, 'body', id);
+        cylinderDrag.last = worldPos;
         onWorldMutated();
       }
       return;
@@ -2060,6 +2165,7 @@ export function CanvasView({
     }
     pistonDraggingRef.current = null;
     circuitDraggingRef.current = null;
+    cylinderDraggingRef.current = null;
     regionDraggingRef.current = null;
     if (partDrawingRef.current) {
       const { kind, start } = partDrawingRef.current;
@@ -2069,9 +2175,11 @@ export function CanvasView({
     partDraggingRef.current = null;
 
     if (wallDrawingRef.current) {
-      const { start } = wallDrawingRef.current;
+      const { start, closed } = wallDrawingRef.current;
       wallDrawingRef.current = null;
-      if (Math.hypot(worldPos.x - start.x, worldPos.y - start.y) >= 0.08) {
+      if (closed !== undefined) {
+        addCylinder(start, worldPos, closed);
+      } else if (Math.hypot(worldPos.x - start.x, worldPos.y - start.y) >= 0.08) {
         const id = `w_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         world.walls.push({
           id,

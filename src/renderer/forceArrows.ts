@@ -8,16 +8,18 @@ import { drawArrow, INK, LABEL_FONT, PAPER } from './sketch';
 export const FORCE_GROUPS = [
   { id: 'field', label: '重力・場・抵抗・推進', color: INKS.magenta },
   { id: 'link', label: 'ばね・張力・軸', color: INKS.blue },
-  { id: 'contact', label: '接触・摩擦', color: INKS.ochre },
+  { id: 'contact', label: '接触・摩擦・気体の圧力', color: INKS.ochre },
 ] as const;
 export const NET_FORCE_COLOR = INK;
 
 const LINK_CAUSES = new Set(['spring', 'torsion-spring', 'hinge-spring', 'tension', 'joint']);
 const CONTACT_CAUSES = new Set(['contact', 'gas-wall']);
+/** 面を押す力。衝突のように一瞬だけ大きくはならないので、矢印の長さの基準に入れる */
+const PRESSURE_CAUSES = new Set(['gas-pressure', 'atmosphere']);
 
 export function forceColor(cause: number): string {
   const { id } = FORCE_CAUSES[cause];
-  if (CONTACT_CAUSES.has(id)) return FORCE_GROUPS[2].color;
+  if (CONTACT_CAUSES.has(id) || PRESSURE_CAUSES.has(id)) return FORCE_GROUPS[2].color;
   return LINK_CAUSES.has(id) ? FORCE_GROUPS[1].color : FORCE_GROUPS[0].color;
 }
 

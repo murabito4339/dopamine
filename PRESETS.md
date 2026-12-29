@@ -49,7 +49,7 @@ function pendulumLengths(): WorldState {
 |---|---|
 | ファイル名 | 英小文字とハイフン。**目次にはファイル名の順に並ぶ**ので、頭に番号を付ける（10 番台が力学、20 番台が電磁気学、30 番台が熱・統計、40 番台が座標系） |
 | `field` | 目次の大見出し。`力学` / `電磁気学` / `熱・統計` / `座標系` のどれか |
-| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `枝分かれのある回路` / `気体` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
+| `category` | 目次の小見出し。いまあるのは `剛体・積み木` / `振り子・カオス` / `ばね・波` / `宇宙・天体` / `曲線・放物運動` / `衝突・たくさんの玉` / `機械・からくり` / `途中で切る・分かれる` / `電磁気学` / `回路` / `場の範囲と力線` / `枝分かれのある回路` / `気体` / `気体の圧力と状態変化` / `熱機関` / `座標系`。同じ名前のファイルは、1 つの見出しにまとまる |
 | `presets` | プリセットの配列。この順に並ぶ |
 
 `presets` の 1 件ごとに書くもの:
@@ -101,6 +101,8 @@ function pendulumLengths(): WorldState {
 | `createLoop(剛体の id, 幅, 高さ)` | 長方形の剛体のふちを一周する、四角いコイルの導線の配列。幅と高さは剛体に合わせる |
 | `part(id, 種類, [x1, y1], [x2, y2], { … })` | 枝分かれのある回路の部品。端の位置が同じものどうしがつながる。id の終わりの数字が、画面での番号になる |
 | `wires(id, [x, y], [x, y], …)` | 点を順に結ぶ導線の**配列**。`...wires(…)` と書いて加える |
+| `cylinder(id, x, y, { … })` | ピストンの付いた筒。(x, y) は**底の中心**。`{ cylinder, piston }` を返す |
+| `withCycle(筒とピストン, { kind, high, low, … })` | 決まった順に状態を変えるサイクルを付ける |
 | `rotatingFrame(omega, 慣性系から見るか = false)` | 回転系の設定 |
 | `distance(a, b)` | 2 点の距離 |
 | `seededRandom(番号)` | 0 以上 1 未満の、毎回同じ乱数を返す関数 |
@@ -454,6 +456,8 @@ world({
 - `remove` の `targetKind` は `'rope'` `'rod'` `'spring'` `'pulley'` `'hinge'` `'slider'` `'wall'`。
 - スイッチは `{ kind: 'switch', circuitId, closed }`。`circuitId` には、1 つの輪の回路の id か、部品のスイッチの id を書く。
 - コンデンサーの極板は `{ kind: 'plates', partId, separation }`。`separation` 倍の間隔まで、`separationSpeed` の速さで動く。
+- シリンダーのヒーターは `{ kind: 'heater', cylinderId, chamber, power }`。`chamber` は底から数えた部屋の番号（0 から）、`power` は W で、0 なら切る。
+- 固定した剛体を動けるようにするのは `{ kind: 'release', targetId }`。
 - 分けられるのは、質点と動ける長方形の剛体。長方形は縦に切れ、`ratio` は右側の割合になる。
 
 ### 万有引力
@@ -482,7 +486,63 @@ world({
 加速する系は `frame: { ...createFieldSettings().frame, kind: 'accelerating', accelX: 3, accelY: 0 }`。
 位置も速度も、**選んだ座標系の中で見た値**を書く。
 
-### 気体
+### シリンダーの気体
+
+`cylinder` が、筒とピストン（id は `<筒の id>_piston`）を作る。両方を `world` に渡す。
+
+```ts example
+(() => {
+  const { cylinder: c, piston } = cylinder('c1', 0, -0.9, {
+    gas: 0.6, // 始めの気体の長さ (m)
+    mass: 10, // ピストンの質量。圧力を書かなければ、つり合う圧力になる
+    length: 1.6,
+    chambers: [{ temperature: 300, heaterPower: 100 }],
+  });
+  return world({
+    cylinders: [c],
+    bodies: [piston, body('weight', { kind: 'rect', width: 0.3, height: 0.2 }, 0, 0.5, { mass: 20 })],
+    events: [
+      { id: 'off', trigger: { kind: 'time', time: 4 }, action: { kind: 'heater', cylinderId: 'c1', chamber: 0, power: 0 } },
+    ],
+  });
+})()
+```
+
+| 項目 | はたらき |
+|---|---|
+| `gas`, `mass`, `pressure` | 始めの気体の長さ (m)、ピストンの質量 (kg)、始めの圧力 (Pa) |
+| `angle` | 底から口への向き。標準は上向き（`90 * DEG`）、右向きなら 0 |
+| `length`, `width` | 筒の長さと、図の上での幅 (m)。状態を中に書くには、幅 0.8 くらいが要る |
+| `area` | 断面積 (m²)。標準は 0.01。**体積と力はこれで決まり、`width` とは関係しない** |
+| `outsidePressure` | 外の気圧 (Pa)。標準は 1e5、真空なら 0 |
+| `damping` | ピストンの揺れを鎮める抵抗 (N·s/m)。標準は 100。振動を見せるなら 0 |
+| `minStop`, `maxStop` | ストッパー。そこで止まったときの、底側の気体の長さ (m) |
+| `isClosed` | 口も閉じて、ピストンで仕切った 2 室にする。`chambers` は底側から順に 2 つ書ける |
+| `partitionConductance` | 2 室のあいだで、ピストンの熱の通しやすさ (W/K)。標準は 0 |
+| `piston` | ピストンの剛体の設定。`{ motionType: 'static' }` なら定積 |
+| `chambers` | 部屋ごとの `temperature` (K)、`amount` (mol。省けば圧力から決まる)、`freedom`（単原子 3、二原子 5）、`heaterPower` (W)、`bath` |
+
+`bath` は熱源。書かなければ断熱、`{ temperature }` なら等温、`{ temperature, conductance }` なら温度の差に比例して熱が移る。`coolingTemperature` を足すと、気体が縮むあいだだけ、その温度の熱源に替わる。クランクで車輪を回す熱機関に使う。
+
+ピストンを決まった順に動かす熱機関は、`withCycle` で作る。
+
+```ts example
+(() => {
+  const { cylinder: c, piston } = withCycle(cylinder('c1', 0, -0.9, { gas: 0.3, length: 1.3 }), {
+    kind: 'carnot',
+    high: 450, // 高いほうと低いほうの温度 (K)。rectangle と triangle では圧力 (Pa)
+    low: 300,
+    minVolume: 0.003, // m³
+    maxVolume: 0.009,
+    period: 8, // 1 周の時間 (s)
+  });
+  return world({ cylinders: [c], bodies: [piston] });
+})()
+```
+
+`kind` は `'rectangle'`（定積・定圧）、`'triangle'`（定積・直線・定圧）、`'carnot'`、`'stirling'`（等温・定積）、`'otto'`（断熱・定積）。体積の範囲が狭すぎると、`carnot` と `otto` は 1 周できずに止まる。
+
+### 気体の箱（粒子）
 
 箱を作ってから、`addGasParticles(ワールド, 箱, 個数, 温度 kT)` で粒子を詰める。粒子は同じ速さで始まり、箱の中ではいつも弾性衝突する。
 
@@ -498,7 +558,7 @@ world({
 })()
 ```
 
-気体のプリセットを開くと、「解析」タブが自動で開く。
+気体の箱やシリンダーのあるプリセットを開くと、「解析」タブが自動で開く。
 
 ## 設定（`settings`）
 

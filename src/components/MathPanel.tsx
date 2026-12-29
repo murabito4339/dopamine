@@ -26,6 +26,11 @@ const SERIES = [
 
 const isCircuit = ({ kind }: EquationEntry) => kind === 'circuit' || kind === 'circuit-part';
 
+function titleOf(equations: readonly EquationEntry[]): string {
+  if (equations.length > 0 && equations.every(isCircuit)) return '回路の式';
+  return equations.some((eq) => eq.kind === 'cylinder') ? '気体の式と運動方程式' : '運動方程式';
+}
+
 function KatexFormula({ latex }: { latex: string }) {
   const html = useMemo(() => {
     return katex.renderToString(latex, {
@@ -57,6 +62,7 @@ export function MathPanel({
   const details = [
     { label: 'うち回転', value: analysis.rotationalEnergy },
     { label: 'うち弾性', value: analysis.elasticEnergy },
+    { label: 'うち気体の内部エネルギー', value: analysis.internalEnergy },
   ].filter((d) => d.value > 1e-4);
 
   return (
@@ -89,12 +95,14 @@ export function MathPanel({
         )}
         <p className="text-[11px] leading-relaxed text-ink-soft">
           {analysis.hasNonConservativeForces
-            ? '摩擦・抵抗・駆動などがあるため、合計 E は一定になりません。'
+            ? analysis.internalEnergy > 0
+              ? '熱や仕事の出入りがあるため、合計 E は一定になりません。'
+              : '摩擦・抵抗・駆動などがあるため、合計 E は一定になりません。'
             : 'エネルギーを減らす力がないため、合計 E は一定に保たれます。'}
         </p>
       </Section>
 
-      <Section title={analysis.equations.every(isCircuit) && analysis.equations.length > 0 ? '回路の式' : '運動方程式'}>
+      <Section title={titleOf(analysis.equations)}>
         {analysis.equations.length === 0 ? (
           <p className="text-ink-soft">質点か剛体を置くと、ここに式が出ます。</p>
         ) : (

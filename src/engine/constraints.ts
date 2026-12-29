@@ -1,3 +1,4 @@
+import { allSliders } from './cylinders';
 import { refreshAnchor, type Anchor, type EntityIndex } from './links';
 import { computeBodyInertia } from './rigidBodyUtils';
 import type { Breakable, RigidBody, Slider, Vec2, WorldState } from './types';
@@ -200,7 +201,7 @@ function pulleyLengthMinus(length: number): PointConstraint['evaluate'] {
   };
 }
 
-/** ワールドにある棒・紐・滑車・スライダーを拘束に変換する */
+/** ワールドにある棒・紐・滑車・スライダーと、ピストンの筒を拘束に変換する */
 export function buildPointConstraints(
   world: WorldState,
   entities: EntityIndex
@@ -229,7 +230,7 @@ export function buildPointConstraints(
     }
   }
 
-  for (const slider of world.sliders) {
+  for (const slider of allSliders(world)) {
     const a = entities.anchor(slider.targetId, slider.targetLocal);
     if (!a) continue;
     out.push(createConstraint([a], false, lineOffset(slider), 'slider'));

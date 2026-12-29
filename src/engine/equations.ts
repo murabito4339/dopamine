@@ -2,6 +2,8 @@ import { hasBreakableLinks } from './breakage';
 import { forceDirection } from './circuits';
 import { conductorCoupling } from './conductors';
 import { getParticlePhysicalRadius } from './collision';
+import { cylinderEquations } from './cylinderEquations';
+import { allSliders } from './cylinders';
 import {
   anchorSubscript,
   FORCE_LAWS,
@@ -22,7 +24,7 @@ import type { Circuit, Particle, Vec2, WallCurve, WorldState } from './types';
 
 export interface EquationEntry {
   id: string;
-  kind: 'particle' | 'body' | 'circuit' | 'circuit-part';
+  kind: 'particle' | 'body' | 'circuit' | 'circuit-part' | 'cylinder';
   label: string;
   color: string;
   latex: string;
@@ -33,6 +35,8 @@ export interface WorldAnalysis {
   rotationalEnergy: number;
   potentialEnergy: number;
   elasticEnergy: number;
+  /** 位置エネルギーのうち、気体の内部エネルギーの分 */
+  internalEnergy: number;
   totalEnergy: number;
   hasNonConservativeForces: boolean;
   equations: EquationEntry[];
@@ -94,7 +98,7 @@ function describeConstraints(ctx: ForceContext, target: ForceTarget, terms: Equa
     );
   }
 
-  for (const sl of world.sliders) {
+  for (const sl of allSliders(world)) {
     const a = entities.anchor(sl.targetId, sl.targetLocal);
     if (!a || !isSelf(a)) continue;
     const normal = `\\mathbf{N}_{\\text{slider}}`;
@@ -303,13 +307,23 @@ export function analyzeWorld(world: WorldState): WorldAnalysis {
     latex: eq.latex,
   }));
 
+  // 6. シリンダーの気体の式
+  const cylinderEqs: EquationEntry[] = cylinderEquations(world).map((eq) => ({
+    id: eq.cylinderId,
+    kind: 'cylinder',
+    label: eq.label,
+    color: INKS.charcoal,
+    latex: eq.latex,
+  }));
+
   return {
     kineticEnergy: totals.kinetic,
     rotationalEnergy: totals.rotational,
     potentialEnergy: totals.potential,
     elasticEnergy: totals.elastic,
+    internalEnergy: totals.internal,
     totalEnergy: totals.energy,
     hasNonConservativeForces,
-    equations: [...particleEqs, ...bodyEqs, ...circuitEqs, ...networkEqs],
+    equations: [...cylinderEqs, ...particleEqs, ...bodyEqs, ...circuitEqs, ...networkEqs],
   };
 }

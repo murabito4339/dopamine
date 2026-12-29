@@ -1,4 +1,5 @@
 import { CircuitSolver } from './circuits';
+import { CylinderSolver } from './cylinderSolver';
 import type { ForceBuffer } from './forces';
 import { GasSolver } from './gasSolver';
 import type { EntityIndex } from './links';
@@ -12,7 +13,7 @@ import type { WallLine, WorldState } from './types';
  */
 export interface Subsystem {
   /** 剛体がぶつかる壁。動く壁もあるので、サブステップごとに読む */
-  solidWalls?(): WallLine[];
+  solidWalls?(): SolidWall[];
   /** 1. ほかの力 forces が決まった後、物体を動かす前。isCoupled の力の大きさを決める */
   beforeKick?(forces: ForceBuffer, time: number): void;
   /** 2. 物体を動かして棒や紐の拘束を解いた後、衝突の前 */
@@ -23,6 +24,11 @@ export interface Subsystem {
   finish?(time: number): void;
   /** このフレームでの、エネルギーの出入り。系のエネルギーが増える向きが正 */
   energyFlows?(): EnergyFlow[];
+}
+
+export interface SolidWall extends WallLine {
+  /** この壁にぶつからない剛体 */
+  ignoredIds?: readonly string[];
 }
 
 export interface EnergyFlow {
@@ -43,6 +49,7 @@ export function createSubsystems(
   if (world.circuitParts.length > 0) {
     out.push(new NetworkSolver(world, entities, invInertias, subDt));
   }
+  if (world.cylinders.length > 0) out.push(new CylinderSolver(world, subDt));
   if (world.gasBoxes.length > 0) out.push(new GasSolver(world, subDt));
   return out;
 }

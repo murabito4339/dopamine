@@ -1,3 +1,4 @@
+import { allSliders } from './cylinders';
 import { EntityIndex, refreshAnchor, sliderOffsets, type Anchor } from './links';
 import { wrapAngle } from './forces';
 import type { GearLink, HingeJoint, RigidBody, Slider, Vec2, WorldState } from './types';
@@ -63,7 +64,7 @@ export class JointSolver {
     this.lowerImpulses = new Float64Array(count);
     this.upperImpulses = new Float64Array(count);
 
-    for (const slider of world.sliders) {
+    for (const slider of allSliders(world)) {
       const anchor = entities.anchor(slider.targetId, slider.targetLocal);
       if (anchor) this.sliders.push({ slider, anchor });
     }

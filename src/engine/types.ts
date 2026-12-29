@@ -251,6 +251,86 @@ export interface GasBox {
   randomState: number;
 }
 
+/** 状態量で扱う気体の部屋。圧力は p = nRT / V で決まる */
+export interface GasChamber {
+  /** 物質量 (mol) */
+  amount: number;
+  /** 絶対温度 (K)（計算が自動で更新する） */
+  temperature: number;
+  /** 分子の自由度。単原子分子は 3、二原子分子は 5。内部エネルギーは (freedom/2) nRT */
+  freedom: 3 | 5;
+  /** ヒーターが 1 秒に加える熱 (W)。負なら冷やす */
+  heaterPower: number;
+  /** 触れている熱源。省略時は熱を通さない（断熱） */
+  bath?: HeatBath;
+  /** 直前の体積 (m³)（計算が自動で更新する） */
+  volume?: number;
+  /** 始めからの合計: 気体に入った熱・気体から出た熱・気体がした仕事 (J)（計算が自動で更新する） */
+  heatIn: number;
+  heatOut: number;
+  work: number;
+  /** いま気体に入っている熱 (W)（計算が自動で更新する） */
+  heatRate: number;
+}
+
+/** 温度の変わらない、大きな熱源 */
+export interface HeatBath {
+  temperature: number;
+  /** 気体が縮んでいるあいだに触れる熱源の温度 (K)。省略時は、いつも temperature。熱機関に使う */
+  coolingTemperature?: number;
+  /** 温度差 1 K あたり、1 秒に伝わる熱 (W/K)。省略時は、気体がいつも熱源と同じ温度になる（等温変化） */
+  conductance?: number;
+}
+
+/** 決まった順に状態を変えるサイクル。底側の部屋に使い、ピストンは決まった動きをする */
+export interface GasCycle {
+  /** rectangle・triangle は圧力 (Pa)、ほかは温度 (K) を high と low に書く */
+  kind: 'rectangle' | 'triangle' | 'carnot' | 'stirling' | 'otto';
+  high: number;
+  low: number;
+  /** 体積の範囲 (m³) */
+  minVolume: number;
+  maxVolume: number;
+  /** 1 周にかける時間 (s) */
+  period: number;
+  /** いまの過程と、始めてからの時間、回った数（計算が自動で更新する） */
+  stage: number;
+  stageTime: number;
+  laps: number;
+}
+
+/**
+ * 気体を入れた筒。中を動くピストンが、筒を部屋に仕切る。
+ * 口の開いた筒では、いちばん外のピストンの外側は大気になる
+ */
+export interface Cylinder {
+  id: string;
+  /** 底の内側の面の中心と、底から口へ向かう向き (rad) */
+  x: number;
+  y: number;
+  angle: number;
+  /** 図での、筒の内側の長さと幅 (m) */
+  length: number;
+  width: number;
+  /** 断面積 (m²)。力と体積はこれで決まり、図の幅とは関係しない */
+  area: number;
+  /** 口もふさがっているか */
+  isClosed: boolean;
+  /** 外の気圧 (Pa) */
+  outsidePressure: number;
+  /** ピストンの動きを鎮める抵抗 (N·s/m)。失われたエネルギーは気体を温める */
+  damping: number;
+  /** ピストンを通して、隣の部屋へ伝わる熱 (W/K)。0 なら熱を通さない */
+  partitionConductance: number;
+  /** ストッパー。底からピストンの底側の面までの、最小と最大の長さ (m) */
+  minStop?: number;
+  maxStop?: number;
+  /** ピストンにする剛体と、部屋。どちらも底に近い順。口が開いていれば同じ数、ふさがっていれば部屋が 1 つ多い */
+  pistonIds: string[];
+  chambers: GasChamber[];
+  cycle?: GasCycle;
+}
+
 /**
  * 導線の形。coil: 放射状の磁場の中のコイル、bar: 力の向きに垂直な導体棒、
  * wire: 紙面に垂直な導線（磁場は紙面に平行で、outward は正の電流が手前向きに流れるか）
@@ -396,6 +476,10 @@ export type EventAction =
   | { kind: 'switch'; circuitId: string; closed: boolean }
   /** コンデンサーの極板の間隔を変え始める */
   | { kind: 'plates'; partId: string; separation: number }
+  /** シリンダーの部屋（底に近い順の番号）のヒーターを、power (W) にする */
+  | { kind: 'heater'; cylinderId: string; chamber: number; power: number }
+  /** 固定した剛体を、自由に動くようにする */
+  | { kind: 'release'; targetId: string }
   /** 質点か長方形の剛体を 2 つに分ける */
   | {
       kind: 'split';
@@ -478,6 +562,7 @@ export interface WorldState {
   walls: WallLine[];
   curves: WallCurve[];
   gasBoxes: GasBox[];
+  cylinders: Cylinder[];
   circuits: Circuit[];
   circuitParts: CircuitPart[];
   fieldRegions: FieldRegion[];

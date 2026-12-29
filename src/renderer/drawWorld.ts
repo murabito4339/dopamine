@@ -19,6 +19,7 @@ import type { ForceReading } from '../engine/probe';
 import { drawForces } from './forceArrows';
 import { rotate, screenToWorld, worldToScreen, type Camera } from './camera';
 import { drawCircuits, type CurrentFlow } from './circuits';
+import { drawCylinders, type GasMotion } from './cylinders';
 import { drawNetworks } from './networks';
 import {
   drawElectricLines,
@@ -64,6 +65,8 @@ export interface RenderOptions {
   showEquipotentials: boolean;
   /** 電流の流れ。表示しないときは null */
   currentFlow: CurrentFlow | null;
+  /** シリンダーの気体の分子の動き */
+  gasMotion: GasMotion;
   /** 描く力。力を表示しないときは空 */
   forces: readonly ForceReading[];
   pixelsPerNewton: number;
@@ -78,6 +81,7 @@ export interface RenderOptions {
   selectedGearId?: string | null;
   selectedThrusterId?: string | null;
   selectedGasBoxId?: string | null;
+  selectedCylinderId?: string | null;
   selectedCircuitId?: string | null;
   selectedPartId?: string | null;
   selectedRegionId?: string | null;
@@ -661,6 +665,17 @@ export function drawWorld(
   for (const box of world.gasBoxes) {
     drawGasBox(ctx, box, box.id === options.selectedGasBoxId, cam, width, height);
   }
+
+  drawCylinders(
+    ctx,
+    world,
+    options.selectedCylinderId,
+    options.gasMotion,
+    options.showLabels,
+    cam,
+    width,
+    height
+  );
 
   // 3. 曲線台（ramp） & レール拘束（rail）
   for (const c of world.curves) {

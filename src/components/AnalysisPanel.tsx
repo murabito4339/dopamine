@@ -4,6 +4,7 @@ import { FORCE_CAUSES } from '../engine/probe';
 import type { QuantityKey, QuantityReport, RunRecorder } from '../engine/recorder';
 import type { WorldState } from '../engine/types';
 import { FORCE_GROUPS, forceColor, formatForce, NET_FORCE_COLOR } from '../renderer/forceArrows';
+import { CylinderPanel } from './CylinderPanel';
 import { GasPanel, hasStatistics } from './GasPanel';
 import { PhasePlot } from './PhasePlot';
 import { CheckField, Section, Segmented } from './ui';
@@ -14,6 +15,8 @@ interface AnalysisPanelProps {
   selectedId: string | null;
   selectedBoxId: string | null;
   onSelectBox: (id: string) => void;
+  selectedCylinderId: string | null;
+  onSelectCylinder: (id: string) => void;
   onSelect: (kind: 'particle' | 'body', id: string) => void;
   showForces: boolean;
   onToggleForces: () => void;
@@ -43,6 +46,8 @@ export function AnalysisPanel({
   selectedId,
   selectedBoxId,
   onSelectBox,
+  selectedCylinderId,
+  onSelectCylinder,
   onSelect,
   showForces,
   onToggleForces,
@@ -66,6 +71,14 @@ export function AnalysisPanel({
 
   return (
     <div className="text-xs">
+      {world.cylinders.length > 0 && (
+        <CylinderPanel
+          world={world}
+          monitor={recorder.cylinders}
+          selectedId={selectedCylinderId}
+          onSelect={onSelectCylinder}
+        />
+      )}
       {hasStatistics(world) && (
         <GasPanel
           world={world}

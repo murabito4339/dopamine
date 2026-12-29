@@ -38,6 +38,8 @@ export type ToolType =
   | 'loop'
   | 'circuit'
   | 'gas-box'
+  | 'cylinder'
+  | 'cylinder-closed'
   | 'delete';
 
 export interface ToolMeta {
@@ -212,7 +214,22 @@ const ELECTROMAGNETISM_GROUPS: ToolGroup[] = [
 
 const STATISTICS_GROUPS: ToolGroup[] = [
   {
-    title: '気体',
+    title: '気体の圧力・熱・仕事',
+    tools: [
+      {
+        id: 'cylinder',
+        label: 'シリンダー',
+        hint: '底から口の向きへドラッグして、ピストン付きの筒を置く。クリックだけなら縦向き。おもりを載せたり、ばねや棒をつないだりできる',
+      },
+      {
+        id: 'cylinder-closed',
+        label: '2 室の容器',
+        hint: '端から端までドラッグして、動く仕切りで 2 つに分けた容器を置く。クリックだけなら横向き',
+      },
+    ],
+  },
+  {
+    title: '気体の分子',
     tools: [
       {
         id: 'gas-box',

@@ -7,6 +7,7 @@ import { ToolBar } from './components/ToolBar';
 import { ToolPalette } from './components/ToolPalette';
 import { TransportBar } from './components/TransportBar';
 import type { ToolType } from './components/tools';
+import { removeCylinder } from './engine/cylinders';
 import { removeGasBox } from './engine/gas';
 import { analyzeWorld, type WorldAnalysis } from './engine/equations';
 import { removeEntity } from './engine/links';
@@ -121,8 +122,8 @@ export default function App() {
     }));
     recorder.reset(worldRef.current);
     setSelection(null);
-    // 気体は、分布と温度を見るためのもの
-    if (worldRef.current.gasBoxes.length > 0) setRightTab('analysis');
+    // 気体は、分布や p–V 図を見るためのもの
+    if (worldRef.current.gasBoxes.length + worldRef.current.cylinders.length > 0) setRightTab('analysis');
     setEnergyHistory([]);
     syncAnalysis(false);
   };
@@ -180,6 +181,8 @@ export default function App() {
       world.fieldRegions = world.fieldRegions.filter((r) => r.id !== sel.id);
     } else if (sel.kind === 'gas-box') {
       removeGasBox(world, sel.id);
+    } else if (sel.kind === 'cylinder') {
+      removeCylinder(world, sel.id, (bodyId) => removeEntity(world, 'body', bodyId));
     } else if (sel.kind === 'thruster') {
       world.thrusters = world.thrusters.filter((th) => th.id !== sel.id);
     }
@@ -287,13 +290,17 @@ export default function App() {
                   sel?.kind === 'slider' ||
                   sel?.kind === 'gear' ||
                   sel?.kind === 'gas-box' ||
+                  sel?.kind === 'cylinder' ||
                   sel?.kind === 'circuit' ||
                   sel?.kind === 'circuit-part' ||
                   sel?.kind === 'field-region';
                 // 解析を見ているあいだは、選んだ物体の解析に切り替わるだけにする
                 const staysInAnalysis =
                   rightTab === 'analysis' &&
-                  (sel?.kind === 'particle' || sel?.kind === 'body' || sel?.kind === 'gas-box');
+                  (sel?.kind === 'particle' ||
+                    sel?.kind === 'body' ||
+                    sel?.kind === 'gas-box' ||
+                    sel?.kind === 'cylinder');
                 if (sel && !staysInAnalysis && (activeTool === 'select' || wasJustMade)) {
                   setRightTab('inspector');
                 }
@@ -359,6 +366,8 @@ export default function App() {
                 selectedId={selectedEntryId}
                 selectedBoxId={selection?.kind === 'gas-box' ? selection.id : null}
                 onSelectBox={(id) => setSelection({ kind: 'gas-box', id })}
+                selectedCylinderId={selection?.kind === 'cylinder' ? selection.id : null}
+                onSelectCylinder={(id) => setSelection({ kind: 'cylinder', id })}
                 onSelect={(kind, id) => setSelection({ kind, id })}
                 showForces={renderFlags.showForces}
                 onToggleForces={() => handleToggleOption('showForces')}
@@ -372,7 +381,9 @@ export default function App() {
                 analysis={analysis}
                 energyHistory={energyHistory}
                 selectedKind={
-                  selection?.kind === 'circuit' || selection?.kind === 'circuit-part'
+                  selection?.kind === 'circuit' ||
+                  selection?.kind === 'circuit-part' ||
+                  selection?.kind === 'cylinder'
                     ? selection.kind
                     : selectedEntryKind
                 }

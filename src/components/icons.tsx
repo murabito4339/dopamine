@@ -197,6 +197,22 @@ const TOOL_ICONS: Record<ToolType, ReactNode> = {
       <path d="M11 3.5v17" strokeWidth="2.8" />
     </>
   ),
+  cylinder: (
+    <>
+      <path d="M5 2v19h14V2" />
+      <path d="M5 8.5h14v3.5H5zM12 8.5V3M9.8 5.2 12 3l2.2 2.2" />
+      {dot(9, 16, 1.2)}
+      {dot(14.5, 17.5, 1.2)}
+    </>
+  ),
+  'cylinder-closed': (
+    <>
+      <path d="M2 6h20v12H2zM10.5 6h3v12h-3z" />
+      {dot(6, 10, 1.2)}
+      {dot(7, 14.5, 1.2)}
+      {dot(17.5, 12.5, 1.2)}
+    </>
+  ),
   'gas-box': (
     <>
       <path d="M17 5H3v14h14M17 4v16M17 12h4.5" />

@@ -36,6 +36,10 @@ export interface ForceLaw {
    * accumulateForces には含めず、solver が大きさを決めてから accumulateCoupledForces で加える。
    */
   isCoupled?: boolean;
+  /** 熱の出入りを含むので、エネルギーの収支を Subsystem の energyFlows で数える力か */
+  isAccountedElsewhere?: boolean;
+  /** potential が気体の内部エネルギーかどうか */
+  isThermal?: boolean;
   /** potential が弾性エネルギーかどうか */
   isElastic?: boolean;
   /** 保存力に加えて減衰などの散逸を含むか */

@@ -1,5 +1,6 @@
 import { breakOverloadedLinks } from './breakage';
 import { getParticlePhysicalRadius, resolveAllCollisions } from './collision';
+import { allSliders, cylinderWalls } from './cylinders';
 import { buildPointConstraints, preparePointConstraint, solvePointConstraint } from './constraints';
 import { accumulateCoupledForces, accumulateForces, ForceBuffer } from './forces';
 import { JointSolver } from './joints';
@@ -233,7 +234,7 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
   );
 
   const joints = new JointSolver(world, entities, invInertias);
-  const rotationLocks = world.sliders.flatMap(({ lockRotation, targetLocal, targetId, restAngle }) => {
+  const rotationLocks = allSliders(world).flatMap(({ lockRotation, targetLocal, targetId, restAngle }) => {
     const body = lockRotation && targetLocal ? entities.body(targetId) : null;
     return body?.motionType === 'dynamic' ? [{ body, restAngle }] : [];
   });
@@ -361,12 +362,13 @@ export function stepPhysics(world: WorldState, rawDt: number, probe?: ForceProbe
     probe?.captureVelocityChange(JOINT);
 
     // 7. 質点と壁・有名曲線台（片面接触）、レール拘束（両側ビーズ拘束）
-    if (walls.length > 0 || curves.length > 0) {
+    const particleWalls = world.cylinders.length > 0 ? [...walls, ...cylinderWalls(world)] : walls;
+    if (particleWalls.length > 0 || curves.length > 0) {
       for (const p of particles) {
         if (p.isFixed) continue;
         const pRadius = getParticlePhysicalRadius(p);
 
-        for (const w of walls) {
+        for (const w of particleWalls) {
           const hit = closestPointOnSegment(p.x, p.y, w.x1, w.y1, w.x2, w.y2);
           if (hit.dist < pRadius) {
             resolveSurfaceCollision(

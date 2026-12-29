@@ -408,12 +408,13 @@ export function exchangesEnergy(cause: number, ctx: ForceContext): boolean {
     return (
       isDriven ||
       world.hinges.some((h) => h.motorEnabled || h.limitEnabled) ||
+      world.cylinders.length > 0 ||
       world.sliders.some((sl) => sl.limitEnabled)
     );
   }
   const law = FORCE_LAWS[cause];
-  // 回路の出入りは、ジュール熱と電源の仕事に分けて数える (energyFlows)
-  if (law.isWorkless || law.isCoupled) return false;
+  // 回路と気体の出入りは、ジュール熱・電源の仕事・気体の熱などに分けて数える (energyFlows)
+  if (law.isWorkless || law.isCoupled || law.isAccountedElsewhere) return false;
   if (law.isElastic && isDriven) return true;
   return !law.potential || law.isDissipative?.(ctx) === true;
 }
