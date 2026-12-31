@@ -16,7 +16,7 @@ import type { WorldState } from '../types';
 
 export default definePresets({
   field: '電磁気学',
-  category: '電磁気学',
+  category: '荷電粒子の基本',
   presets: [
     {
       id: 'cyclotron',

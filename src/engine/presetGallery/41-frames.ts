@@ -15,7 +15,7 @@ import type { WorldState } from '../types';
 
 export default definePresets({
   field: '座標系',
-  category: '座標系',
+  category: '座標系の基本',
   presets: [
     {
       id: 'coriolis-throw',

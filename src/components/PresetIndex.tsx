@@ -8,23 +8,47 @@ interface PresetIndexProps {
   onSelect: (id: string) => void;
 }
 
-const STORAGE_KEY = 'dopa-closed-preset-groups';
+const CLOSED_FIELDS_KEY = 'dopa-closed-preset-groups';
+const OPEN_CATEGORIES_KEY = 'dopa-open-preset-categories';
 
-/** 前に閉じた見出し。記録がないか、ブラウザが保存を許さないときは、すべて開いておく */
-function loadClosedGroups(): string[] {
+/** 前に保存した見出し。記録がないか、ブラウザが保存を許さないときは null */
+function loadKeys(storageKey: string): string[] | null {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-    return Array.isArray(saved) ? saved.filter((key) => typeof key === 'string') : [];
+    const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === 'string') : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-/** プリセットの目次。ボタンを押すと、分野ごとの一覧を画面いっぱいの幅で開く。見出しを押すと開閉する */
+function saveKeys(storageKey: string, keys: string[]) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(keys));
+  } catch {
+    // 保存できなくても、開閉はできる
+  }
+}
+
+/** 始めに開いておく小見出し。記録がなければ、いまのプリセットがある所だけ */
+function initialOpenCategories(presets: readonly PresetMeta[], currentId: string | null): string[] {
+  const saved = loadKeys(OPEN_CATEGORIES_KEY);
+  if (saved) return saved;
+  const category = presets.find((p) => p.id === currentId)?.category;
+  const field = PRESET_FIELDS.find((f) => category && f.categories.includes(category));
+  return field ? [`${field.title}/${category}`] : [];
+}
+
+/**
+ * プリセットの目次。ボタンを押すと、分野ごとの一覧を画面いっぱいの幅で開く。
+ * 見出しを押すと開閉する。分野は始めから開き、小見出しは閉じておく
+ */
 export function PresetIndex({ presets, currentPresetId, title, onSelect }: PresetIndexProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [closedGroups, setClosedGroups] = useState(loadClosedGroups);
+  const [closedFields, setClosedFields] = useState(() => loadKeys(CLOSED_FIELDS_KEY) ?? []);
+  const [openCategories, setOpenCategories] = useState(() =>
+    initialOpenCategories(presets, currentPresetId)
+  );
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -59,18 +83,23 @@ export function PresetIndex({ presets, currentPresetId, title, onSelect }: Prese
   }, [presets, query]);
 
   // 探しているあいだは、見つかったものを隠さない
-  const isOpen = (key: string) => query.trim() !== '' || !closedGroups.includes(key);
+  const searching = query.trim() !== '';
+  const isFieldOpen = (key: string) => searching || !closedFields.includes(key);
+  const isCategoryOpen = (key: string) => searching || openCategories.includes(key);
 
-  const toggle = (key: string) => {
-    const next = closedGroups.includes(key)
-      ? closedGroups.filter((k) => k !== key)
-      : [...closedGroups, key];
-    setClosedGroups(next);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // 保存できなくても、開閉はできる
-    }
+  const toggled = (keys: string[], key: string) =>
+    keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key];
+
+  const toggleField = (key: string) => {
+    const next = toggled(closedFields, key);
+    setClosedFields(next);
+    saveKeys(CLOSED_FIELDS_KEY, next);
+  };
+
+  const toggleCategory = (key: string) => {
+    const next = toggled(openCategories, key);
+    setOpenCategories(next);
+    saveKeys(OPEN_CATEGORIES_KEY, next);
   };
 
   return (
@@ -103,27 +132,33 @@ export function PresetIndex({ presets, currentPresetId, title, onSelect }: Prese
               key={group.field}
               className="border-t border-ink py-3 md:grid md:grid-cols-[6rem_1fr] md:gap-4"
             >
-              <h2 className={`text-[15px] font-bold ${isOpen(group.field) ? 'mb-2' : ''}`}>
-                <Toggle isOpen={isOpen(group.field)} onClick={() => toggle(group.field)}>
+              <h2 className={`text-[15px] font-bold ${isFieldOpen(group.field) ? 'mb-2' : ''}`}>
+                <Toggle isOpen={isFieldOpen(group.field)} onClick={() => toggleField(group.field)}>
                   {group.field}
                 </Toggle>
               </h2>
-              {isOpen(group.field) && (
+              {isFieldOpen(group.field) && (
                 <div className="gap-6 sm:columns-2 lg:columns-3 xl:columns-4">
                   {group.categories.map((category) => {
                     // 分野と同じ名前の分類は見出しを出さず、分野の見出しで開閉する
                     const hasHeading = category.title !== group.field;
                     const key = `${group.field}/${category.title}`;
                     return (
-                      <div key={category.title} className="mb-4 break-inside-avoid">
+                      <div
+                        key={category.title}
+                        className={`break-inside-avoid ${isCategoryOpen(key) ? 'mb-4' : 'mb-1'}`}
+                      >
                         {hasHeading && (
-                          <h3 className="mb-0.5 text-[11px] text-ink-soft">
-                            <Toggle isOpen={isOpen(key)} onClick={() => toggle(key)}>
-                              {category.title}
+                          <h3 className="mb-0.5 text-[12px] text-ink-soft">
+                            <Toggle isOpen={isCategoryOpen(key)} onClick={() => toggleCategory(key)}>
+                              <span>
+                                {category.title}
+                                <span className="ml-1.5">{category.items.length}</span>
+                              </span>
                             </Toggle>
                           </h3>
                         )}
-                        {(!hasHeading || isOpen(key)) && (
+                        {(!hasHeading || isCategoryOpen(key)) && (
                           <ul>
                             {category.items.map((p) => (
                               <li key={p.id}>
@@ -132,6 +167,7 @@ export function PresetIndex({ presets, currentPresetId, title, onSelect }: Prese
                                   title={p.description}
                                   aria-current={p.id === currentPresetId}
                                   onClick={() => {
+                                    if (hasHeading && !openCategories.includes(key)) toggleCategory(key);
                                     onSelect(p.id);
                                     setOpen(false);
                                   }}
